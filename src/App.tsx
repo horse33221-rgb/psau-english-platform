@@ -54,7 +54,6 @@ function Platform() {
   const [resourceFormOpen, setResourceFormOpen] = useState(false);
   const [editingResource, setEditingResource] = useState<Resource | null>(null);
 
-  // نافذة الرسوم والتحويل عند تفعيل الرسوم
   const [feeModalResource, setFeeModalResource] = useState<Resource | null>(null);
   const [senderName, setSenderName] = useState('');
   const [transferRef, setTransferRef] = useState('');
@@ -239,45 +238,71 @@ function Platform() {
   const handleSaveFields = (f: FieldsConfig) => { setFields(f); saveSettings({ branding, appearance, access, fields: f, adminPin }, 'تم حفظ إعدادات الحقول'); };
 
   const handleApproveRequest = async (r: StudentRequest, targetCourseId: string, targetCategory: string) => {
-    try {
-      let newPath = safeStr(r.file_path);
-      if (newPath) {
-        const { data: blob, error: dlErr } = await supabase.storage.from('pending-uploads').download(newPath);
-        if (dlErr) throw dlErr;
-        const fname = safeStr(r.file_name);
-        const ext = fname.includes('.') ? fname.split('.').pop() : 'bin';
-        newPath = `approved/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const { error: upErr } = await supabase.storage
-          .from('course-files')
-          .upload(newPath, blob, { cacheControl: '3600', upsert: false });
-        if (upErr) throw upErr;
+    let finalFilePath = safeStr(r.file_path);
+
+    if (finalFilePath) {
+      try {
+        const downloadPromise = supabase.storage.from('pending-uploads').download(finalFilePath);
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          window.setTimeout(() => reject(new Error('انتهت مهلة تحميل الملف من التخزين المؤقت')), 15000),
+        );
+        const { data: blob, error: dlErr } = await Promise.race([downloadPromise, timeoutPromise]);
+        if (dlErr) throw new Error(dlErr.message);
+
+        if (blob) {
+          const fname = safeStr(r.file_name);
+          const ext = fname.includes('.') ? fname.split('.').pop() : 'bin';
+          const destPath = `approved/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+          const { error: upErr } = await supabase.storage
+            .from('course-files')
+            .upload(destPath, blob, { cacheControl: '3600', upsert: false });
+          if (upErr) throw new Error(upErr.message);
+          finalFilePath = destPath;
+        }
+      } catch (storageErr) {
+        const msg = storageErr instanceof Error ? storageErr.message : 'مشكلة في نقل الملف';
+        showToast(msg, '⚠️');
+        throw new Error(msg);
       }
-      const { data: inserted, error } = await supabase
-        .from('resources')
-        .insert({
-          course_id: targetCourseId,
-          title: safeStr(r.title),
-          category_id: targetCategory,
-          term: safeStr(r.term),
-          source_type: safeStr(r.source_type),
-          url: safeStr(r.url),
-          content: safeStr(r.content),
-          contributor: safeStr(r.sender),
-          file_path: r.file_path ? newPath : '',
-          file_name: safeStr(r.file_name),
-          file_size: r.file_size,
-          file_type: safeStr(r.file_type),
-        })
-        .select()
-        .single();
-      if (error) throw error;
-      await supabase.from('requests').update({ status: 'approved' }).eq('id', r.id);
-      setRequests((prev) => prev.map((x) => (x.id === r.id ? { ...x, status: 'approved' } : x)));
-      if (inserted) setResources((prev) => [inserted as Resource, ...prev]);
-      showToast('تم اعتماد الطلب ونشره في المقرر');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'تعذر الاعتماد', '⚠️');
     }
+
+    const { data: inserted, error } = await supabase
+      .from('resources')
+      .insert({
+        course_id: targetCourseId,
+        title: safeStr(r.title),
+        category_id: targetCategory,
+        term: safeStr(r.term),
+        source_type: safeStr(r.source_type),
+        url: safeStr(r.url),
+        content: safeStr(r.content),
+        contributor: safeStr(r.sender),
+        file_path: finalFilePath,
+        file_name: safeStr(r.file_name),
+        file_size: r.file_size,
+        file_type: safeStr(r.file_type),
+      })
+      .select()
+      .single();
+
+    if (error) {
+      showToast(error.message, '⚠️');
+      throw new Error(error.message);
+    }
+
+    const { error: updErr } = await supabase
+      .from('requests')
+      .update({ status: 'approved' })
+      .eq('id', r.id);
+
+    if (updErr) {
+      showToast(updErr.message, '⚠️');
+      throw new Error(updErr.message);
+    }
+
+    setRequests((prev) => prev.map((x) => (x.id === r.id ? { ...x, status: 'approved' } : x)));
+    if (inserted) setResources((prev) => [inserted as Resource, ...prev]);
+    showToast('تم اعتماد الطلب ونشره في المقرر');
   };
 
   const handleRejectRequest = async (id: string) => {
@@ -488,7 +513,6 @@ function Platform() {
           </div>
         )}
 
-        {/* نتائج البحث */}
         {searchResults && (
           <section className="mb-6 rounded-[18px] border p-5" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -521,7 +545,6 @@ function Platform() {
           </section>
         )}
 
-        {/* الرئيسية: المستويات */}
         {!currentLevel && !searchResults && (
           <section>
             <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
@@ -565,7 +588,6 @@ function Platform() {
           </section>
         )}
 
-        {/* صفحة المستوى: المواد */}
         {currentLevel && !currentCourse && !searchResults && (
           <section>
             <LevelBanner
@@ -628,7 +650,6 @@ function Platform() {
           </section>
         )}
 
-        {/* صفحة المادة: الملفات */}
         {currentCourse && !searchResults && (
           <section>
             <div className="mb-5 rounded-[18px] border p-5" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
@@ -728,7 +749,6 @@ function Platform() {
         </div>
       </footer>
 
-      {/* نافذة الرسوم والتحويل */}
       {feeModalResource && (
         <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-md rounded-2xl border p-5 shadow-xl" style={{ background: 'var(--card)', borderColor: 'var(--border)', color: 'var(--text)' }}>
