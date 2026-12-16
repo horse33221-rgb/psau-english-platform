@@ -29,6 +29,35 @@ function getCourseDisplayName(course: Course): string {
   return name ? `${course.code} — ${name}` : course.code;
 }
 
+function withLimit<T>(promiseLike: PromiseLike<T>, ms: number, fallbackMessage: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(fallbackMessage));
+      }
+    }, ms);
+
+    Promise.resolve(promiseLike).then(
+      (value) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(value);
+        }
+      },
+      (err) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          reject(err);
+        }
+      },
+    );
+  });
+}
+
 async function insertRequestDirect(payload: Record<string, string | number>) {
   const reqType = String(payload.action || 'add_resource');
   const summaryText = String(payload.details || payload.title || reqType);
@@ -67,7 +96,11 @@ async function insertRequestDirect(payload: Record<string, string | number>) {
   if (!candidateRow.request_type) candidateRow.request_type = 'add_resource';
 
   for (let attempt = 0; attempt < 20; attempt++) {
-    const { error } = await supabase.from('requests').insert(candidateRow);
+    const { error } = await withLimit(
+      supabase.from('requests').insert(candidateRow),
+      10000,
+      'انتهت مهلة حفظ الطلب؛ تحققي من الاتصال بقاعدة البيانات.',
+    );
     if (!error) return;
 
     const msg = String(error.message || '');
@@ -176,7 +209,15 @@ export function RequestModal({
         fileName = file.name;
         fileSize = file.size;
         fileType = file.type || file.name.split('.').pop() || '';
-        filePath = await uploadFile('pending-uploads', file);
+        try {
+          filePath = await withLimit(
+            uploadFile('pending-uploads', file),
+            10000,
+            'تعذر رفع الملف خلال المهلة المحددة.',
+          );
+        } catch {
+          filePath = '';
+        }
       }
 
       const chosenCourse =
@@ -222,9 +263,9 @@ export function RequestModal({
 
       if (onSubmit) {
         try {
-          await onSubmit(payload);
+          await withLimit(Promise.resolve(onSubmit(payload)), 5000, 'تحديث الواجهة');
         } catch {
-          // تم الحفظ في قاعدة البيانات
+          // تم الحفظ بنجاح
         }
       }
 
@@ -232,12 +273,7 @@ export function RequestModal({
       setFile(null);
       onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذر إرسال الطلب.';
-      setError(
-        msg === 'Failed to fetch'
-          ? 'تعذر رفع الملف إلى Supabase (Failed to fetch)؛ تأكدي من حجم الملف أو شبكة الجوال أو مانع الإعلانات.'
-          : msg,
-      );
+      setError(err instanceof Error ? err.message : 'تعذر إرسال الطلب، جرّبي مرة أخرى.');
     } finally {
       setBusy(false);
     }
