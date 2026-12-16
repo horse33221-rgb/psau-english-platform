@@ -8,7 +8,7 @@ import type {
 import { Modal, ModalBody } from './Modal';
 import { ResourceFormModal } from './ResourceFormModal';
 
-export type StudioTab = 'requests' | 'levels' | 'categories' | 'fields' | 'switches' | 'appearance' | 'branding';
+export type StudioTab = 'requests' | 'switches' | 'levels' | 'categories' | 'fields' | 'appearance' | 'branding';
 
 interface StudioModalProps {
   open: boolean;
@@ -109,7 +109,8 @@ export function StudioModal(props: StudioModalProps) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <strong className="text-[0.95rem]">{r.title}</strong>
                   <span className="tag-chip">
-                    {r.action === 'add_resource' ? 'مشاركة تجميعة' :
+                    {r.source_type === 'payment' ? 'إثبات تحويل رسوم' :
+                     r.action === 'add_resource' ? 'مشاركة تجميعة' :
                      r.action === 'delete_resource' ? 'حذف تجميعة' :
                      r.action === 'edit_resource' ? 'تعديل تجميعة' :
                      r.action === 'add_course' ? 'إضافة مادة' : 'حذف مادة'}
@@ -142,16 +143,27 @@ export function StudioModal(props: StudioModalProps) {
                       <Trash2 size={13} /> حذف
                     </button>
                     <button type="button" className="btn btn-danger-soft btn-sm" onClick={() => onRejectRequest(r.id)}>رفض</button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => {
-                        const target = r.course_id || courses.find((c) => c.level_id === r.level_id)?.id || '';
-                        if (target) onApproveRequest(r, target, r.category_id || 'collections');
-                      }}
-                    >
-                      اعتماد ونشر في المقرر
-                    </button>
+                    {r.source_type !== 'payment' && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          const target = r.course_id || courses.find((c) => c.level_id === r.level_id)?.id || '';
+                          if (target) onApproveRequest(r, target, r.category_id || 'collections');
+                        }}
+                      >
+                        اعتماد ونشر في المقرر
+                      </button>
+                    )}
+                    {r.source_type === 'payment' && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => onRejectRequest(r.id)}
+                      >
+                        تأكيد المراجعة
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -164,34 +176,67 @@ export function StudioModal(props: StudioModalProps) {
             <div className="hint-box">كل مفتاح يُحفظ مباشرة في قاعدة البيانات ويُطبق فوراً على الموقع للجميع.</div>
 
             <label className="flex items-center gap-2 font-extrabold">
-              <input type="checkbox" checked={accessForm.feesEnabled} onChange={(e) => setAccessForm({ ...accessForm, feesEnabled: e.target.checked })} />
-              <span>تفعيل نظام الرسوم والاشتراك</span>
+              <input
+                type="checkbox"
+                checked={Boolean(accessForm.feesEnabled)}
+                onChange={(e) => setAccessForm({ ...accessForm, feesEnabled: e.target.checked })}
+              />
+              <span>تفعيل نظام الرسوم على التحميل والتصفح (أوقفيه لجعلها مجانية للكل)</span>
             </label>
             {accessForm.feesEnabled && (
               <div className="grid gap-3 rounded-2xl p-3 sm:grid-cols-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                 <div>
-                  <label className="field-label">قيمة الاشتراك</label>
-                  <input className="field-input" value={accessForm.feeAmount} onChange={(e) => setAccessForm({ ...accessForm, feeAmount: e.target.value })} placeholder="25 ريال" />
+                  <label className="field-label">قيمة الرسوم</label>
+                  <input
+                    className="field-input"
+                    value={accessForm.feeAmount ?? ''}
+                    onChange={(e) => setAccessForm({ ...accessForm, feeAmount: e.target.value })}
+                    placeholder="25 ريال"
+                  />
                 </div>
                 <div>
-                  <label className="field-label">رابط / تعليمات الدفع</label>
-                  <input className="field-input" value={accessForm.feePayUrl} onChange={(e) => setAccessForm({ ...accessForm, feePayUrl: e.target.value })} placeholder="رابط التحويل أو نص التعليمات" />
+                  <label className="field-label">اسم المستفيد</label>
+                  <input
+                    className="field-input"
+                    value={accessForm.bankHolder ?? ''}
+                    onChange={(e) => setAccessForm({ ...accessForm, bankHolder: e.target.value })}
+                    placeholder="اسم صاحبة الحساب"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="field-label">رقم الحساب أو الآيبان</label>
+                  <input
+                    dir="ltr"
+                    className="field-input"
+                    value={accessForm.bankAccount ?? ''}
+                    onChange={(e) => setAccessForm({ ...accessForm, bankAccount: e.target.value })}
+                    placeholder="SA00 0000 0000 0000 0000 0000"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="field-label">تعليمات التحويل للطالبات</label>
+                  <input
+                    className="field-input"
+                    value={accessForm.feeInstructions ?? ''}
+                    onChange={(e) => setAccessForm({ ...accessForm, feeInstructions: e.target.value })}
+                    placeholder="حوّلي المبلغ ثم أرسلي اسم المحوّلة ورقم المرجع أو الإيصال"
+                  />
                 </div>
               </div>
             )}
 
             <label className="flex items-center gap-2 font-extrabold">
-              <input type="checkbox" checked={accessForm.authEnabled} onChange={(e) => setAccessForm({ ...accessForm, authEnabled: e.target.checked })} />
+              <input type="checkbox" checked={Boolean(accessForm.authEnabled)} onChange={(e) => setAccessForm({ ...accessForm, authEnabled: e.target.checked })} />
               <span>إلزام تسجيل دخول الطالبات (Supabase Auth)</span>
             </label>
 
             <label className="flex items-center gap-2 font-extrabold">
-              <input type="checkbox" checked={accessForm.openDownloads} onChange={(e) => setAccessForm({ ...accessForm, openDownloads: e.target.checked })} />
+              <input type="checkbox" checked={Boolean(accessForm.openDownloads)} onChange={(e) => setAccessForm({ ...accessForm, openDownloads: e.target.checked })} />
               <span>فتح وتحميل الملفات متاح للجميع</span>
             </label>
 
             <label className="flex items-center gap-2 font-extrabold">
-              <input type="checkbox" checked={accessForm.submissionsEnabled} onChange={(e) => setAccessForm({ ...accessForm, submissionsEnabled: e.target.checked })} />
+              <input type="checkbox" checked={Boolean(accessForm.submissionsEnabled)} onChange={(e) => setAccessForm({ ...accessForm, submissionsEnabled: e.target.checked })} />
               <span>استقبال طلبات ومشاركات الطالبات</span>
             </label>
 
