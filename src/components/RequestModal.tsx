@@ -29,6 +29,24 @@ function getCourseDisplayName(course: Course): string {
   return name ? `${course.code} — ${name}` : course.code;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms = 15000): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error('انتهت مهلة الإرسال؛ تحققي من اتصال الشبكة أو صلاحيات قاعدة البيانات.'));
+    }, ms);
+
+    promise
+      .then((val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      })
+      .catch((err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 export function RequestModal({
   open,
   onClose,
@@ -112,7 +130,7 @@ export function RequestModal({
       let fileType = '';
 
       if (file) {
-        filePath = await uploadFile('pending-uploads', file);
+        filePath = await withTimeout(uploadFile('pending-uploads', file), 20000);
         fileName = file.name;
         fileSize = file.size;
         fileType = file.type || file.name.split('.').pop() || '';
@@ -130,25 +148,30 @@ export function RequestModal({
         .filter(Boolean)
         .join(' - ');
 
-      await onSubmit({
-        action,
-        level_id: resolvedLevelId,
-        course_id: resolvedCourseId,
-        target_resource_id: '',
-        category_id: resolvedCategoryId,
-        title: generatedTitle || examType,
-        term: cleanTerm,
-        source_type: file ? 'ملف مرفوع' : examType,
-        url: '',
-        content: '',
-        sender: '',
-        new_course_code: '',
-        new_course_title: '',
-        file_path: filePath,
-        file_name: fileName,
-        file_size: fileSize,
-        file_type: fileType,
-      });
+      await withTimeout(
+        Promise.resolve(
+          onSubmit({
+            action,
+            level_id: resolvedLevelId,
+            course_id: resolvedCourseId,
+            target_resource_id: '',
+            category_id: resolvedCategoryId,
+            title: generatedTitle || examType,
+            term: cleanTerm,
+            source_type: file ? 'ملف مرفوع' : examType,
+            url: '',
+            content: '',
+            sender: '',
+            new_course_code: '',
+            new_course_title: '',
+            file_path: filePath,
+            file_name: fileName,
+            file_size: fileSize,
+            file_type: fileType,
+          }),
+        ),
+        15000,
+      );
 
       setTerm('');
       setFile(null);
