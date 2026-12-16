@@ -31,13 +31,12 @@ function getCourseDisplayName(course: Course): string {
 
 async function insertRequestDirect(payload: Record<string, string | number>) {
   const reqType = String(payload.action || 'add_resource');
-  const levelName = String(payload.level_name || 'المستوى الأول');
 
-  const fullRow: Record<string, unknown> = {
-    action: reqType,
+  const candidateRow: Record<string, unknown> = {
     request_type: reqType,
+    action: reqType,
     level_id: payload.level_id || null,
-    level_name: levelName,
+    level_name: payload.level_name || null,
     course_id: payload.course_id || null,
     course_name: payload.course_name || null,
     category_id: payload.category_id || null,
@@ -53,31 +52,24 @@ async function insertRequestDirect(payload: Record<string, string | number>) {
     status: 'pending',
   };
 
-  Object.keys(fullRow).forEach((key) => {
-    if (fullRow[key] === '') {
-      fullRow[key] = null;
+  Object.keys(candidateRow).forEach((key) => {
+    if (candidateRow[key] === '') {
+      candidateRow[key] = null;
     }
   });
 
-  const { error } = await supabase.from('requests').insert(fullRow);
-  if (!error) return;
+  // تجربة الإدخال، وإذا اشتكى من عمود معين غير موجود في الكاش نحذفه ونعيد المحاولة تلقائياً
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const { error } = await supabase.from('requests').insert(candidateRow);
+    if (!error) return;
 
-  const minimalRow: Record<string, unknown> = {
-    request_type: reqType,
-    level_name: levelName,
-    title: payload.title,
-    term: payload.term,
-    file_path: payload.file_path || null,
-    file_name: payload.file_name || null,
-    status: 'pending',
-  };
-  if (payload.course_id) minimalRow.course_id = payload.course_id;
-  if (payload.level_id) minimalRow.level_id = payload.level_id;
-  if (payload.category_id) minimalRow.category_id = payload.category_id;
+    const match = error.message.match(/Could not find the '([^']+)' column/);
+    if (match && match[1] && match[1] in candidateRow) {
+      delete candidateRow[match[1]];
+      continue;
+    }
 
-  const { error: retryError } = await supabase.from('requests').insert(minimalRow);
-  if (retryError) {
-    throw new Error(error.message || retryError.message);
+    throw new Error(error.message);
   }
 }
 
