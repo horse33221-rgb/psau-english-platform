@@ -54,6 +54,12 @@ function Platform() {
   const [resourceFormOpen, setResourceFormOpen] = useState(false);
   const [editingResource, setEditingResource] = useState<Resource | null>(null);
 
+  // نافذة الرسوم والتحويل عند تفعيل الرسوم
+  const [feeModalResource, setFeeModalResource] = useState<Resource | null>(null);
+  const [senderName, setSenderName] = useState('');
+  const [transferRef, setTransferRef] = useState('');
+  const [submittingFee, setSubmittingFee] = useState(false);
+
   const showToast = useCallback((text: string, icon = '✅') => {
     setToast({ text, icon });
     window.setTimeout(() => setToast(null), 2800);
@@ -166,13 +172,65 @@ function Platform() {
 
   const requiresAuth = Boolean(access.authEnabled) && !session && !supervisor;
   const canOpenFiles = Boolean(access.openDownloads) || supervisor || (access.authEnabled ? Boolean(session) : true);
+  const feeRequired = Boolean(access.feesEnabled) && !supervisor;
 
-  const guardFile = (r: Resource) => {
+  const openResourceAction = (r: Resource, directUrl?: string) => {
     if (!canOpenFiles) {
       showToast('فتح وتحميل الملفات متوقف حالياً بقرار من المشرفة', '🔒');
       return;
     }
+    if (feeRequired) {
+      setFeeModalResource(r);
+      return;
+    }
+    if (directUrl) {
+      window.open(directUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
     setPreviewResource(r);
+  };
+
+  const handleSendTransferProof = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!feeModalResource) return;
+    if (!senderName.trim() || !transferRef.trim()) {
+      showToast('اكتبي اسم المحوّلة ورقم المرجع أو الإيصال', '⚠️');
+      return;
+    }
+    setSubmittingFee(true);
+    try {
+      const payload = {
+        action: 'add_resource',
+        level_id: currentLevelId || '',
+        course_id: feeModalResource.course_id || '',
+        target_resource_id: feeModalResource.id,
+        category_id: feeModalResource.category_id || '',
+        title: `إثبات تحويل رسوم: ${safeStr(feeModalResource.title)}`,
+        term: safeStr(access.feeAmount) || 'رسوم',
+        source_type: 'payment',
+        url: '',
+        content: `المبلغ: ${safeStr(access.feeAmount)} | رقم المرجع/الإيصال: ${transferRef.trim()}`,
+        sender: senderName.trim(),
+        new_course_code: '',
+        new_course_title: '',
+        status: 'pending',
+        file_path: '',
+        file_name: '',
+        file_size: 0,
+        file_type: '',
+      };
+      const { error } = await supabase.from('requests').insert(payload);
+      if (error) throw error;
+      await load();
+      setSenderName('');
+      setTransferRef('');
+      setFeeModalResource(null);
+      showToast('تم إرسال بيانات التحويل للمشرفة للمراجعة');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر إرسال التحويل', '⚠️');
+    } finally {
+      setSubmittingFee(false);
+    }
   };
 
   const handleSaveBranding = (b: Branding) => { setBranding(b); saveSettings({ branding: b, appearance, access, fields, adminPin }, 'تم حفظ الهوية والنصوص'); };
@@ -401,7 +459,9 @@ function Platform() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-block h-2 w-2 rounded-full bg-green-500" />
               <strong className="text-green-300">وضع المشرفة مفعّل:</strong>
-              <span className="text-slate-300">اعتماد ورفض الطلبات، رفع ونشر الملفات، تعديل المقررات والخانات، ومفاتيح التشغيل.</span>
+              <span className="text-slate-300">
+                الرسوم حالياً: <strong>{access.feesEnabled ? `مفعّلة (${safeStr(access.feeAmount) || 'محددة'})` : 'مقفلة (مجاني للكل)'}</strong>
+              </span>
             </div>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => { setStudioTab('switches'); setStudioOpen(true); }} className="btn btn-accent btn-sm">مفاتيح التشغيل</button>
@@ -450,7 +510,7 @@ function Platform() {
                 </button>
               ))}
               {searchResults.matchedResources.map((r) => (
-                <button key={r.id} type="button" onClick={() => guardFile(r)} className="rounded-2xl border p-3.5 text-right hover:border-[var(--primary)]" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                <button key={r.id} type="button" onClick={() => openResourceAction(r)} className="rounded-2xl border p-3.5 text-right hover:border-[var(--primary)]" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
                   <div className="text-[0.95rem] font-extrabold">{safeStr(r.title) || 'تجميعة'}</div>
                   <div className="text-[0.78rem]" style={{ color: 'var(--muted)' }}>
                     {categories.find((c) => c?.id === r.category_id)?.label ?? ''} • {courses.find((c) => c?.id === r.course_id) ? getCourseTitle(courses.find((c) => c?.id === r.course_id)!) : ''}
@@ -611,6 +671,7 @@ function Platform() {
               <div className="grid gap-4 md:grid-cols-2">
                 {courseResources.map((r) => {
                   const cat = categories.find((c) => c?.id === r.category_id);
+                  const fileUrl = r.file_path ? publicFileUrl('course-files', r.file_path) : undefined;
                   return (
                     <div key={r.id} className="flex flex-col justify-between gap-3 rounded-[18px] border p-5 shadow-sm" style={{ background: 'var(--card)', borderColor: r.pinned ? 'var(--accent)' : 'var(--border)' }}>
                       <div>
@@ -625,18 +686,20 @@ function Platform() {
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {r.file_path && (
-                          <a href={publicFileUrl('course-files', r.file_path)} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-sm flex-1">
+                          <button type="button" onClick={() => openResourceAction(r, fileUrl)} className="btn btn-primary btn-sm flex-1">
                             {safeStr(r.file_name).match(/\.(pdf|doc|docx)$/i) ? <FileText size={14} /> : <Download size={14} />}
-                            <span>فتح الملف</span>
-                          </a>
+                            <span>{feeRequired ? 'فتح الملف (برسوم)' : 'فتح الملف'}</span>
+                          </button>
                         )}
                         {r.url && (
-                          <a href={r.url} target="_blank" rel="noopener noreferrer" className="btn btn-soft btn-sm flex-1">
-                            <Link2 size={14} /><span>الرابط الخارجي</span>
-                          </a>
+                          <button type="button" onClick={() => openResourceAction(r, r.url)} className="btn btn-soft btn-sm flex-1">
+                            <Link2 size={14} /><span>{feeRequired ? 'الرابط (برسوم)' : 'الرابط الخارجي'}</span>
+                          </button>
                         )}
                         {(r.content || (!r.file_path && !r.url)) && (
-                          <button type="button" className="btn btn-soft btn-sm flex-1" onClick={() => guardFile(r)}>قراءة</button>
+                          <button type="button" className="btn btn-soft btn-sm flex-1" onClick={() => openResourceAction(r)}>
+                            {feeRequired ? 'قراءة (برسوم)' : 'قراءة'}
+                          </button>
                         )}
                         {supervisor && (
                           <>
@@ -664,6 +727,55 @@ function Platform() {
           <div className="font-extrabold" style={{ color: 'var(--primary)' }}>كلية الآداب والعلوم 🎓</div>
         </div>
       </footer>
+
+      {/* نافذة الرسوم والتحويل */}
+      {feeModalResource && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border p-5 shadow-xl" style={{ background: 'var(--card)', borderColor: 'var(--border)', color: 'var(--text)' }}>
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border)' }}>
+              <h3 className="text-[1.05rem] font-black">رسوم الوصول والتحويل</h3>
+              <button type="button" onClick={() => setFeeModalResource(null)} className="btn btn-soft btn-sm"><X size={15} /></button>
+            </div>
+            <form onSubmit={handleSendTransferProof} className="mt-4 space-y-3 text-[0.86rem]">
+              <div className="rounded-xl border p-3" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                <div className="font-black">الملف: {safeStr(feeModalResource.title)}</div>
+                <div className="mt-1 font-extrabold" style={{ color: 'var(--primary)' }}>المبلغ المطلوب: {safeStr(access.feeAmount) || 'محدد من المشرفة'}</div>
+                {safeStr(access.bankHolder) && <div className="mt-1">اسم المستفيد: <strong>{safeStr(access.bankHolder)}</strong></div>}
+                {safeStr(access.bankAccount) && <div className="mt-0.5">رقم الحساب / الآيبان: <strong dir="ltr">{safeStr(access.bankAccount)}</strong></div>}
+                {safeStr(access.feeInstructions) && <p className="mt-1.5 text-[0.8rem]" style={{ color: 'var(--muted)' }}>{safeStr(access.feeInstructions)}</p>}
+              </div>
+              <div>
+                <label className="mb-1 block font-extrabold">اسم المحوّلة</label>
+                <input
+                  type="text"
+                  value={senderName}
+                  onChange={(e) => setSenderName(e.target.value)}
+                  placeholder="اكتبي اسمكِ الثلاثي"
+                  className="w-full rounded-xl border px-3 py-2 text-[0.88rem] outline-none"
+                  style={{ background: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-extrabold">رقم المرجع / آخر 4 أرقام من التحويل</label>
+                <input
+                  type="text"
+                  value={transferRef}
+                  onChange={(e) => setTransferRef(e.target.value)}
+                  placeholder="مثال: 9842 أو رقم الإيصال"
+                  className="w-full rounded-xl border px-3 py-2 text-[0.88rem] outline-none"
+                  style={{ background: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setFeeModalResource(null)} className="btn btn-soft btn-sm">إلغاء</button>
+                <button type="submit" disabled={submittingFee} className="btn btn-primary btn-sm">
+                  {submittingFee ? 'جارٍ الإرسال...' : 'إرسال إثبات التحويل'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <PinModal open={pinModalOpen} onClose={() => setPinModalOpen(false)} onVerify={(pin) => { if (pin === adminPin) { setPinUnlocked(true); setPinModalOpen(false); showToast('تم تفعيل وضع المشرفة'); return true; } return false; }} />
       <AuthModal open={authModalOpen} mode={authMode} onModeChange={setAuthMode} onClose={() => setAuthModalOpen(false)} />
