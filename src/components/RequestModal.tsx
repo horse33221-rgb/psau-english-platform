@@ -30,8 +30,11 @@ function getCourseDisplayName(course: Course): string {
 }
 
 async function insertRequestDirect(payload: Record<string, string | number>) {
+  const reqType = String(payload.action || 'add_resource');
+
   const fullRow: Record<string, unknown> = {
-    action: payload.action,
+    action: reqType,
+    request_type: reqType,
     level_id: payload.level_id || null,
     course_id: payload.course_id || null,
     category_id: payload.category_id || null,
@@ -46,7 +49,6 @@ async function insertRequestDirect(payload: Record<string, string | number>) {
     status: 'pending',
   };
 
-  // إزالة القيم الفارغة حتى لا تسبب أخطاء نوع بيانات في أعمدة UUID
   Object.keys(fullRow).forEach((key) => {
     if (fullRow[key] === '') {
       fullRow[key] = null;
@@ -56,8 +58,8 @@ async function insertRequestDirect(payload: Record<string, string | number>) {
   const { error } = await supabase.from('requests').insert(fullRow);
   if (!error) return;
 
-  // محاولة احتياطية بالحقول الأساسية فقط إذا كان أحد الأعمدة الإضافية غير موجود في الجدول
   const minimalRow: Record<string, unknown> = {
+    request_type: reqType,
     title: payload.title,
     term: payload.term,
     file_path: payload.file_path || null,
