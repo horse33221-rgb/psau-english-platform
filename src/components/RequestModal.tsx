@@ -29,97 +29,6 @@ function getCourseDisplayName(course: Course): string {
   return name ? `${course.code} — ${name}` : course.code;
 }
 
-function withLimit<T>(promiseLike: PromiseLike<T>, ms: number, fallbackMessage: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const timer = window.setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        reject(new Error(fallbackMessage));
-      }
-    }, ms);
-
-    Promise.resolve(promiseLike).then(
-      (value) => {
-        if (!settled) {
-          settled = true;
-          window.clearTimeout(timer);
-          resolve(value);
-        }
-      },
-      (err) => {
-        if (!settled) {
-          settled = true;
-          window.clearTimeout(timer);
-          reject(err);
-        }
-      },
-    );
-  });
-}
-
-async function insertRequestDirect(payload: Record<string, string | number>) {
-  const reqType = String(payload.action || 'add_resource');
-  const summaryText = String(payload.details || payload.title || reqType);
-
-  const candidateRow: Record<string, unknown> = {
-    request_type: reqType,
-    action: reqType,
-    level_id: payload.level_id || null,
-    level_name: payload.level_name || 'المستوى الأول',
-    course_id: payload.course_id || null,
-    course_code: String(payload.course_code ?? ''),
-    course_name: payload.course_name || '',
-    category_id: payload.category_id || null,
-    category_name: payload.category_name || '',
-    title: payload.title,
-    details: summaryText,
-    content: summaryText,
-    term: payload.term,
-    year: payload.term,
-    source_type: payload.source_type,
-    file_path: payload.file_path || null,
-    file_name: payload.file_name || null,
-    file_size: payload.file_size || 0,
-    file_type: payload.file_type || null,
-    status: 'pending',
-  };
-
-  Object.keys(candidateRow).forEach((key) => {
-    if (candidateRow[key] === '') {
-      candidateRow[key] = null;
-    }
-  });
-
-  if (!candidateRow.title) candidateRow.title = summaryText;
-  if (!candidateRow.details) candidateRow.details = summaryText;
-  if (!candidateRow.request_type) candidateRow.request_type = 'add_resource';
-
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const { error } = await withLimit(
-      supabase.from('requests').insert(candidateRow),
-      10000,
-      'انتهت مهلة حفظ الطلب؛ تحققي من الاتصال بقاعدة البيانات.',
-    );
-    if (!error) return;
-
-    const msg = String(error.message || '');
-    const missingColMatch = msg.match(/Could not find the '([^']+)' column/);
-    if (missingColMatch && missingColMatch[1] && missingColMatch[1] in candidateRow) {
-      delete candidateRow[missingColMatch[1]];
-      continue;
-    }
-
-    const notNullMatch = msg.match(/null value in column "([^"]+)"/);
-    if (notNullMatch && notNullMatch[1] && notNullMatch[1] in candidateRow) {
-      candidateRow[notNullMatch[1]] = summaryText;
-      continue;
-    }
-
-    throw new Error(msg || 'تعذر حفظ الطلب في قاعدة البيانات.');
-  }
-}
-
 export function RequestModal({
   open,
   onClose,
@@ -209,15 +118,7 @@ export function RequestModal({
         fileName = file.name;
         fileSize = file.size;
         fileType = file.type || file.name.split('.').pop() || '';
-        try {
-          filePath = await withLimit(
-            uploadFile('pending-uploads', file),
-            10000,
-            'تعذر رفع الملف خلال المهلة المحددة.',
-          );
-        } catch {
-          filePath = '';
-        }
+        filePath = await uploadFile('pending-uploads', file);
       }
 
       const chosenCourse =
@@ -234,36 +135,53 @@ export function RequestModal({
         .filter(Boolean)
         .join(' - ');
 
-      const payload: Record<string, string | number> = {
+      const row: Record<string, unknown> = {
+        request_type: action,
         action,
-        level_id: resolvedLevelId,
+        level_id: resolvedLevelId || null,
         level_name: resolvedLevelName,
-        course_id: resolvedCourseId,
+        course_id: resolvedCourseId || null,
         course_code: chosenCourse?.code ?? '',
         course_name: courseLabel,
-        target_resource_id: '',
-        category_id: category.id,
+        category_id: category.id || null,
         category_name: category.name,
         title: generatedTitle || examType,
         details: generatedTitle || examType,
         term: cleanTerm,
+        year: cleanTerm,
         source_type: file ? 'ملف مرفوع' : examType,
-        url: '',
-        content: generatedTitle || examType,
-        sender: '',
-        new_course_code: '',
-        new_course_title: '',
-        file_path: filePath,
-        file_name: fileName,
+        file_path: filePath || null,
+        file_name: fileName || null,
         file_size: fileSize,
-        file_type: fileType,
+        file_type: fileType || null,
+        status: 'pending',
       };
 
-      await insertRequestDirect(payload);
+      const { error: insertError } = await supabase.from('requests').insert(row);
+      if (insertError) {
+        throw new Error(insertError.message);
+      }
 
       if (onSubmit) {
         try {
-          await withLimit(Promise.resolve(onSubmit(payload)), 5000, 'تحديث الواجهة');
+          await onSubmit({
+            action,
+            level_id: resolvedLevelId,
+            level_name: resolvedLevelName,
+            course_id: resolvedCourseId,
+            course_code: chosenCourse?.code ?? '',
+            course_name: courseLabel,
+            category_id: category.id,
+            category_name: category.name,
+            title: generatedTitle || examType,
+            details: generatedTitle || examType,
+            term: cleanTerm,
+            source_type: file ? 'ملف مرفوع' : examType,
+            file_path: filePath,
+            file_name: fileName,
+            file_size: fileSize,
+            file_type: fileType,
+          });
         } catch {
           // تم الحفظ بنجاح
         }
@@ -273,7 +191,12 @@ export function RequestModal({
       setFile(null);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر إرسال الطلب، جرّبي مرة أخرى.');
+      const msg = err instanceof Error ? err.message : 'تعذر إرسال الطلب.';
+      setError(
+        msg.includes('429') || msg.toLowerCase().includes('too many connections')
+          ? 'ضغط اتصالات مؤقت على قاعدة البيانات؛ انتظري دقيقة ثم جرّبي مرة واحدة فقط.'
+          : msg,
+      );
     } finally {
       setBusy(false);
     }
