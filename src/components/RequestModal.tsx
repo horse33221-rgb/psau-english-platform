@@ -34,7 +34,18 @@ export function RequestModal({
     [categories],
   );
 
+  const initialLevelId = useMemo(() => {
+    if (defaultLevelId) return defaultLevelId;
+    if (defaultCourseId) {
+      const found = courses.find((c) => c.id === defaultCourseId);
+      if (found?.level_id) return found.level_id;
+    }
+    return levels[0]?.id ?? '';
+  }, [defaultLevelId, defaultCourseId, courses, levels]);
+
   const [examType, setExamType] = useState<string>(EXAM_TYPES[0]);
+  const [levelId, setLevelId] = useState<string>(initialLevelId);
+  const [courseId, setCourseId] = useState<string>(defaultCourseId ?? '');
   const [term, setTerm] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,11 +54,19 @@ export function RequestModal({
   useEffect(() => {
     if (open) {
       setExamType(EXAM_TYPES[0]);
+      setLevelId(initialLevelId);
+      setCourseId(defaultCourseId ?? '');
       setTerm('');
       setFile(null);
       setError(null);
+      setBusy(false);
     }
-  }, [open]);
+  }, [open, initialLevelId, defaultCourseId]);
+
+  const levelCourses = useMemo(
+    () => courses.filter((c) => c.level_id === levelId),
+    [courses, levelId],
+  );
 
   if (!open) return null;
 
@@ -68,21 +87,10 @@ export function RequestModal({
     return visibleCategories[0]?.id ?? 'collections';
   };
 
-  const resolveLevelAndCourse = () => {
-    const chosenCourse =
-      courses.find((c) => c.id === defaultCourseId) ??
-      courses.find((c) => c.level_id === (defaultLevelId ?? levels[0]?.id)) ??
-      courses[0];
-
-    const resolvedLevelId =
-      defaultLevelId ?? chosenCourse?.level_id ?? levels[0]?.id ?? '';
-    const resolvedCourseId = defaultCourseId ?? chosenCourse?.id ?? '';
-
-    return { resolvedLevelId, resolvedCourseId };
-  };
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
+
     setBusy(true);
     setError(null);
 
@@ -99,11 +107,17 @@ export function RequestModal({
         fileType = file.type || file.name.split('.').pop() || '';
       }
 
-      const { resolvedLevelId, resolvedCourseId } = resolveLevelAndCourse();
+      const chosenCourse =
+        courses.find((c) => c.id === courseId) ?? levelCourses[0] ?? courses[0];
+      const resolvedLevelId = levelId || chosenCourse?.level_id || levels[0]?.id || '';
+      const resolvedCourseId = courseId || chosenCourse?.id || '';
       const resolvedCategoryId = resolveCategoryId();
       const action: RequestAction = 'add_resource';
       const cleanTerm = term.trim();
-      const generatedTitle = cleanTerm ? `${examType} - ${cleanTerm}` : examType;
+      const courseLabel = chosenCourse ? `${chosenCourse.code} — ${chosenCourse.title}` : '';
+      const generatedTitle = [examType, courseLabel, cleanTerm]
+        .filter(Boolean)
+        .join(' - ');
 
       await onSubmit({
         action,
@@ -111,7 +125,7 @@ export function RequestModal({
         course_id: resolvedCourseId,
         target_resource_id: '',
         category_id: resolvedCategoryId,
-        title: generatedTitle,
+        title: generatedTitle || examType,
         term: cleanTerm,
         source_type: file ? 'ملف مرفوع' : examType,
         url: '',
@@ -127,8 +141,9 @@ export function RequestModal({
 
       setTerm('');
       setFile(null);
+      onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر إرسال الطلب');
+      setError(err instanceof Error ? err.message : 'تعذر إرسال الطلب، جرّبي مرة أخرى.');
     } finally {
       setBusy(false);
     }
@@ -153,6 +168,42 @@ export function RequestModal({
             </select>
           </div>
 
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="field-label">المستوى *</label>
+              <select
+                className="field-select"
+                value={levelId}
+                onChange={(e) => {
+                  setLevelId(e.target.value);
+                  setCourseId('');
+                }}
+              >
+                {levels.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="field-label">المادة *</label>
+              <select
+                className="field-select"
+                value={courseId}
+                onChange={(e) => setCourseId(e.target.value)}
+              >
+                <option value="">اختاري المادة...</option>
+                {levelCourses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} — {c.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           <div>
             <label className="field-label">السنة *</label>
             <input
@@ -166,13 +217,12 @@ export function RequestModal({
           </div>
 
           <div>
-            <label className="field-label">الملف (PDF، Word، صورة وغيرها) *</label>
+            <label className="field-label">الملف (PDF، Word، صورة وغيرها)</label>
             <label className="btn btn-soft btn-sm w-full cursor-pointer">
               <Paperclip size={14} />
               <span>{file ? file.name : 'اختاري ملفاً من جهازكِ'}</span>
               <input
                 type="file"
-                required
                 className="hidden"
                 accept=".pdf,.doc,.docx,.ppt,.pptx,image/*,.txt,.xlsx"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
