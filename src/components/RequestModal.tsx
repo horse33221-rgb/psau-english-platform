@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Paperclip, X } from 'lucide-react';
-import { uploadFile } from '@/lib/db';
+import { supabase, uploadFile } from '@/lib/db';
 import type { Category, Course, Level, RequestAction } from '@/lib/types';
 import { Modal, ModalBody } from './Modal';
 
 interface RequestModalProps {
   open: boolean;
   onClose: () => void;
-  onSubmit: (payload: Record<string, string | number>) => Promise<void>;
+  onSubmit?: (payload: Record<string, string | number>) => Promise<void> | void;
   levels: Level[];
   categories: Category[];
   courses: Course[];
@@ -29,22 +29,49 @@ function getCourseDisplayName(course: Course): string {
   return name ? `${course.code} — ${name}` : course.code;
 }
 
-function withTimeout<T>(promise: Promise<T>, ms = 15000): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = window.setTimeout(() => {
-      reject(new Error('انتهت مهلة الإرسال؛ تحققي من اتصال الشبكة أو صلاحيات قاعدة البيانات.'));
-    }, ms);
+async function insertRequestDirect(payload: Record<string, string | number>) {
+  const fullRow: Record<string, unknown> = {
+    action: payload.action,
+    level_id: payload.level_id || null,
+    course_id: payload.course_id || null,
+    category_id: payload.category_id || null,
+    title: payload.title,
+    term: payload.term,
+    year: payload.term,
+    source_type: payload.source_type,
+    file_path: payload.file_path || null,
+    file_name: payload.file_name || null,
+    file_size: payload.file_size || 0,
+    file_type: payload.file_type || null,
+    status: 'pending',
+  };
 
-    promise
-      .then((val) => {
-        window.clearTimeout(timer);
-        resolve(val);
-      })
-      .catch((err) => {
-        window.clearTimeout(timer);
-        reject(err);
-      });
+  // إزالة القيم الفارغة حتى لا تسبب أخطاء نوع بيانات في أعمدة UUID
+  Object.keys(fullRow).forEach((key) => {
+    if (fullRow[key] === '') {
+      fullRow[key] = null;
+    }
   });
+
+  const { error } = await supabase.from('requests').insert(fullRow);
+  if (!error) return;
+
+  // محاولة احتياطية بالحقول الأساسية فقط إذا كان أحد الأعمدة الإضافية غير موجود في الجدول
+  const minimalRow: Record<string, unknown> = {
+    title: payload.title,
+    term: payload.term,
+    file_path: payload.file_path || null,
+    file_name: payload.file_name || null,
+    status: 'pending',
+  };
+  if (payload.course_id) minimalRow.course_id = payload.course_id;
+  if (payload.level_id) minimalRow.level_id = payload.level_id;
+  if (payload.category_id) minimalRow.category_id = payload.category_id;
+
+  const { error: retryError } = await supabase.from('requests').insert(minimalRow);
+  if (retryError) {
+    throw new Error(error.message || retryError.message);
+  }
 }
 
 export function RequestModal({
@@ -113,7 +140,7 @@ export function RequestModal({
   const resolveCategoryId = (): string => {
     const matched = visibleCategories.find((c) => c.label?.includes(examType));
     if (matched) return matched.id;
-    return visibleCategories[0]?.id ?? 'collections';
+    return visibleCategories[0]?.id ?? '';
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -130,7 +157,7 @@ export function RequestModal({
       let fileType = '';
 
       if (file) {
-        filePath = await withTimeout(uploadFile('pending-uploads', file), 20000);
+        filePath = await uploadFile('pending-uploads', file);
         fileName = file.name;
         fileSize = file.size;
         fileType = file.type || file.name.split('.').pop() || '';
@@ -148,30 +175,35 @@ export function RequestModal({
         .filter(Boolean)
         .join(' - ');
 
-      await withTimeout(
-        Promise.resolve(
-          onSubmit({
-            action,
-            level_id: resolvedLevelId,
-            course_id: resolvedCourseId,
-            target_resource_id: '',
-            category_id: resolvedCategoryId,
-            title: generatedTitle || examType,
-            term: cleanTerm,
-            source_type: file ? 'ملف مرفوع' : examType,
-            url: '',
-            content: '',
-            sender: '',
-            new_course_code: '',
-            new_course_title: '',
-            file_path: filePath,
-            file_name: fileName,
-            file_size: fileSize,
-            file_type: fileType,
-          }),
-        ),
-        15000,
-      );
+      const payload: Record<string, string | number> = {
+        action,
+        level_id: resolvedLevelId,
+        course_id: resolvedCourseId,
+        target_resource_id: '',
+        category_id: resolvedCategoryId,
+        title: generatedTitle || examType,
+        term: cleanTerm,
+        source_type: file ? 'ملف مرفوع' : examType,
+        url: '',
+        content: '',
+        sender: '',
+        new_course_code: '',
+        new_course_title: '',
+        file_path: filePath,
+        file_name: fileName,
+        file_size: fileSize,
+        file_type: fileType,
+      };
+
+      await insertRequestDirect(payload);
+
+      if (onSubmit) {
+        try {
+          await onSubmit(payload);
+        } catch {
+          // تم حفظ الطلب مباشرة في قاعدة البيانات بنجاح
+        }
+      }
 
       setTerm('');
       setFile(null);
