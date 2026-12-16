@@ -16,42 +16,38 @@ interface RequestModalProps {
   submissionsEnabled: boolean;
 }
 
-const ACTIONS: { id: RequestAction; label: string }[] = [
-  { id: 'add_resource', label: 'مشاركة تجميعة / ملف لمادة' },
-  { id: 'delete_resource', label: 'طلب حذف تجميعة / ملف' },
-  { id: 'edit_resource', label: 'طلب تعديل تجميعة قائمة' },
-  { id: 'add_course', label: 'إضافة مادة جديدة لمستوى' },
-  { id: 'delete_course', label: 'طلب حذف مادة' },
-];
+const EXAM_TYPES = ['فاينل', 'مد', 'كويز', 'تجميعات', 'ملخصات', 'أخرى'];
 
 export function RequestModal({
-  open, onClose, onSubmit, levels, categories, courses,
-  defaultLevelId, defaultCourseId, submissionsEnabled,
+  open,
+  onClose,
+  onSubmit,
+  levels,
+  categories,
+  courses,
+  defaultLevelId,
+  defaultCourseId,
+  submissionsEnabled,
 }: RequestModalProps) {
-  const [action, setAction] = useState<RequestAction>('add_resource');
-  const [levelId, setLevelId] = useState(defaultLevelId ?? levels[0]?.id ?? '');
-  const [courseId, setCourseId] = useState(defaultCourseId ?? '');
-  const [categoryId, setCategoryId] = useState('collections');
-  const [title, setTitle] = useState('');
+  const visibleCategories = useMemo(
+    () => categories.filter((c) => !c.hidden),
+    [categories],
+  );
+
+  const [examType, setExamType] = useState<string>(EXAM_TYPES[0]);
   const [term, setTerm] = useState('');
-  const [sourceType, setSourceType] = useState('رابط Drive');
-  const [url, setUrl] = useState('');
-  const [content, setContent] = useState('');
-  const [sender, setSender] = useState('');
-  const [newCourseCode, setNewCourseCode] = useState('');
-  const [newCourseTitle, setNewCourseTitle] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
-      if (defaultLevelId) setLevelId(defaultLevelId);
-      setCourseId(defaultCourseId ?? '');
+      setExamType(EXAM_TYPES[0]);
+      setTerm('');
+      setFile(null);
+      setError(null);
     }
-  }, [open, defaultLevelId, defaultCourseId]);
-
-  const levelCourses = useMemo(() => courses.filter((c) => c.level_id === levelId), [courses, levelId]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -66,49 +62,71 @@ export function RequestModal({
     );
   }
 
-  const needsCourse = action !== 'add_course' && action !== 'delete_course';
-  const needsNewCourseFields = action === 'add_course';
+  const resolveCategoryId = (): string => {
+    const matched = visibleCategories.find((c) => c.label?.includes(examType));
+    if (matched) return matched.id;
+    return visibleCategories[0]?.id ?? 'collections';
+  };
+
+  const resolveLevelAndCourse = () => {
+    const chosenCourse =
+      courses.find((c) => c.id === defaultCourseId) ??
+      courses.find((c) => c.level_id === (defaultLevelId ?? levels[0]?.id)) ??
+      courses[0];
+
+    const resolvedLevelId =
+      defaultLevelId ?? chosenCourse?.level_id ?? levels[0]?.id ?? '';
+    const resolvedCourseId = defaultCourseId ?? chosenCourse?.id ?? '';
+
+    return { resolvedLevelId, resolvedCourseId };
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
+
     try {
       let filePath = '';
       let fileName = '';
       let fileSize = 0;
       let fileType = '';
+
       if (file) {
         filePath = await uploadFile('pending-uploads', file);
         fileName = file.name;
         fileSize = file.size;
         fileType = file.type || file.name.split('.').pop() || '';
       }
+
+      const { resolvedLevelId, resolvedCourseId } = resolveLevelAndCourse();
+      const resolvedCategoryId = resolveCategoryId();
+      const action: RequestAction = 'add_resource';
+      const cleanTerm = term.trim();
+      const generatedTitle = cleanTerm ? `${examType} - ${cleanTerm}` : examType;
+
       await onSubmit({
         action,
-        level_id: levelId,
-        course_id: courseId,
+        level_id: resolvedLevelId,
+        course_id: resolvedCourseId,
         target_resource_id: '',
-        category_id: categoryId,
-        title,
-        term,
-        source_type: file ? 'ملف مرفوع' : sourceType,
-        url,
-        content,
-        sender,
-        new_course_code: newCourseCode,
-        new_course_title: newCourseTitle,
+        category_id: resolvedCategoryId,
+        title: generatedTitle,
+        term: cleanTerm,
+        source_type: file ? 'ملف مرفوع' : examType,
+        url: '',
+        content: '',
+        sender: '',
+        new_course_code: '',
+        new_course_title: '',
         file_path: filePath,
         file_name: fileName,
         file_size: fileSize,
         file_type: fileType,
       });
-      setTitle('');
-      setUrl('');
-      setContent('');
+
+      setTerm('');
       setFile(null);
-      setNewCourseCode('');
-      setNewCourseTitle('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إرسال الطلب');
     } finally {
@@ -117,126 +135,66 @@ export function RequestModal({
   };
 
   return (
-    <Modal title="إرسال طلب أو مشاركة" onClose={onClose}>
+    <Modal title="إرسال ملف أو مشاركة" onClose={onClose} size="narrow">
       <ModalBody>
         <form onSubmit={submit} className="flex flex-col gap-3">
-          <div className="hint-box">
-            لا يُنشر الطلب مباشرة؛ يصل إلى صندوق طلبات المشرفة مع الملف المرفق لمراجعته واعتماده، وبعد الاعتماد يظهر في المقرر للجميع.
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="field-label">نوع الطلب *</label>
-              <select className="field-select" value={action} onChange={(e) => setAction(e.target.value as RequestAction)}>
-                {ACTIONS.map((a) => (
-                  <option key={a.id} value={a.id}>{a.label}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="field-label">المستوى *</label>
-              <select className="field-select" value={levelId} onChange={(e) => { setLevelId(e.target.value); setCourseId(''); }}>
-                {levels.map((l) => (
-                  <option key={l.id} value={l.id}>{l.name}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {needsCourse && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="field-label">المادة *</label>
-                <select className="field-select" required value={courseId} onChange={(e) => setCourseId(e.target.value)}>
-                  <option value="">اختاري المادة...</option>
-                  {levelCourses.map((c) => (
-                    <option key={c.id} value={c.id}>{c.code} — {c.title}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="field-label">الخانة *</label>
-                <select className="field-select" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-                  {categories.filter((c) => !c.hidden).map((c) => (
-                    <option key={c.id} value={c.id}>{c.label}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
-
-          {needsNewCourseFields && (
-            <div className="grid gap-3 rounded-2xl p-3 sm:grid-cols-2" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-              <div>
-                <label className="field-label">رمز المادة المقترحة *</label>
-                <input className="field-input" required value={newCourseCode} onChange={(e) => setNewCourseCode(e.target.value)} placeholder="مثال: 350 انجل" />
-              </div>
-              <div>
-                <label className="field-label">اسم المادة المقترحة *</label>
-                <input className="field-input" required value={newCourseTitle} onChange={(e) => setNewCourseTitle(e.target.value)} placeholder="مثال: علم اللغة الحاسوبي" />
-              </div>
-            </div>
-          )}
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="field-label">عنوان الطلب / التجميعة *</label>
-              <input className="field-input" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: تجميعات الميد الأول" />
-            </div>
-            <div>
-              <label className="field-label">الفصل / السنة (اختياري)</label>
-              <input className="field-input" value={term} onChange={(e) => setTerm(e.target.value)} placeholder="مثال: 1447هـ - الفصل الأول" />
-            </div>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="field-label">نوع المصدر</label>
-              <select className="field-select" value={sourceType} onChange={(e) => setSourceType(e.target.value)}>
-                <option value="رابط Drive">رابط Drive</option>
-                <option value="PDF">PDF</option>
-                <option value="أسئلة نصية">أسئلة نصية</option>
-              </select>
-            </div>
-            <div>
-              <label className="field-label">رابط خارجي (اختياري)</label>
-              <input type="url" dir="ltr" className="field-input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://..." />
-            </div>
+          <div>
+            <label className="field-label">النوع *</label>
+            <select
+              className="field-select"
+              value={examType}
+              onChange={(e) => setExamType(e.target.value)}
+            >
+              {EXAM_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {type}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
-            <label className="field-label">ملف مرفق من جهازكِ (PDF, Word, PowerPoint, صور وغيرها)</label>
+            <label className="field-label">السنة *</label>
+            <input
+              type="text"
+              className="field-input"
+              required
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+              placeholder="مثال: 1447هـ أو 2026"
+            />
+          </div>
+
+          <div>
+            <label className="field-label">الملف (PDF، Word، صورة وغيرها) *</label>
             <label className="btn btn-soft btn-sm w-full cursor-pointer">
               <Paperclip size={14} />
-              <span>{file ? file.name : 'اختاري ملفاً للإرفاق'}</span>
+              <span>{file ? file.name : 'اختاري ملفاً من جهازكِ'}</span>
               <input
                 type="file"
+                required
                 className="hidden"
                 accept=".pdf,.doc,.docx,.ppt,.pptx,image/*,.txt,.xlsx"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               />
             </label>
             {file && (
-              <button type="button" className="mt-1 inline-flex items-center gap-1 text-[0.78rem] font-extrabold text-red-600" onClick={() => setFile(null)}>
+              <button
+                type="button"
+                className="mt-1 inline-flex items-center gap-1 text-[0.78rem] font-extrabold text-red-600"
+                onClick={() => setFile(null)}
+              >
                 <X size={12} /> إزالة الملف
               </button>
             )}
           </div>
 
-          <div>
-            <label className="field-label">محتوى / ملخص / تفاصيل الطلب</label>
-            <textarea className="field-textarea" value={content} onChange={(e) => setContent(e.target.value)} placeholder="اكتبي الأسئلة أو الملخص أو سبب الطلب..." />
-          </div>
-
-          <div>
-            <label className="field-label">اسم المساهِمة (اختياري)</label>
-            <input className="field-input" value={sender} onChange={(e) => setSender(e.target.value)} placeholder="مثال: سارة — المستوى السادس" />
-          </div>
-
           {error && <div className="error-text">{error}</div>}
 
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={onClose} className="btn btn-soft">إلغاء</button>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={onClose} className="btn btn-soft">
+              إلغاء
+            </button>
             <button type="submit" disabled={busy} className="btn btn-primary">
               {busy ? 'جارٍ الإرسال...' : 'إرسال للمشرفة'}
             </button>
