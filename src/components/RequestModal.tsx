@@ -29,6 +29,25 @@ function getCourseDisplayName(course: Course): string {
   return name ? `${course.code} — ${name}` : course.code;
 }
 
+function runWithTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(`انتهت مهلة (${label})؛ تحققي من الشبكة أو صلاحيات Supabase.`));
+    }, ms);
+
+    Promise.resolve(promise).then(
+      (res) => {
+        window.clearTimeout(timer);
+        resolve(res);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function insertRequestDirect(payload: Record<string, string | number>) {
   const reqType = String(payload.action || 'add_resource');
   const summaryText = String(payload.details || payload.title || reqType);
@@ -62,28 +81,32 @@ async function insertRequestDirect(payload: Record<string, string | number>) {
     }
   });
 
-  // الحفاظ على النصوص الأساسية غير فارغة إذا كانت مطلوبة
   if (!candidateRow.title) candidateRow.title = summaryText;
   if (!candidateRow.details) candidateRow.details = summaryText;
   if (!candidateRow.request_type) candidateRow.request_type = 'add_resource';
 
   for (let attempt = 0; attempt < 20; attempt++) {
-    const { error } = await supabase.from('requests').insert(candidateRow);
+    const { error } = await runWithTimeout(
+      supabase.from('requests').insert(candidateRow),
+      12000,
+      'حفظ الطلب',
+    );
     if (!error) return;
 
-    const missingColMatch = error.message.match(/Could not find the '([^']+)' column/);
+    const msg = String(error.message || '');
+    const missingColMatch = msg.match(/Could not find the '([^']+)' column/);
     if (missingColMatch && missingColMatch[1] && missingColMatch[1] in candidateRow) {
       delete candidateRow[missingColMatch[1]];
       continue;
     }
 
-    const notNullMatch = error.message.match(/null value in column "([^"]+)"/);
+    const notNullMatch = msg.match(/null value in column "([^"]+)"/);
     if (notNullMatch && notNullMatch[1] && notNullMatch[1] in candidateRow) {
       candidateRow[notNullMatch[1]] = summaryText;
       continue;
     }
 
-    throw new Error(error.message);
+    throw new Error(msg || 'تعذر حفظ الطلب في قاعدة البيانات.');
   }
 }
 
@@ -173,10 +196,19 @@ export function RequestModal({
       let fileType = '';
 
       if (file) {
-        filePath = await uploadFile('pending-uploads', file);
         fileName = file.name;
         fileSize = file.size;
         fileType = file.type || file.name.split('.').pop() || '';
+        try {
+          filePath = await runWithTimeout(
+            uploadFile('pending-uploads', file),
+            12000,
+            'رفع الملف',
+          );
+        } catch {
+          // نتابع إرسال الطلب حتى لو تأخر أو تعثر رفع الملف في التخزين
+          filePath = '';
+        }
       }
 
       const chosenCourse =
@@ -222,9 +254,9 @@ export function RequestModal({
 
       if (onSubmit) {
         try {
-          await onSubmit(payload);
+          await runWithTimeout(Promise.resolve(onSubmit(payload)), 8000, 'تحديث الواجهة');
         } catch {
-          // تم حفظ الطلب مباشرة في قاعدة البيانات بنجاح
+          // تم حفظ الطلب في قاعدة البيانات بنجاح
         }
       }
 
