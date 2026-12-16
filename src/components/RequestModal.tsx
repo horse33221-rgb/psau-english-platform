@@ -18,6 +18,17 @@ interface RequestModalProps {
 
 const EXAM_TYPES = ['فاينل', 'مد', 'كويز', 'تجميعات', 'ملخصات', 'أخرى'];
 
+function getCourseDisplayName(course: Course): string {
+  const courseObj = course as unknown as Record<string, unknown>;
+  const name =
+    course.title ||
+    (typeof courseObj.name === 'string' ? courseObj.name : '') ||
+    (typeof courseObj.course_name === 'string' ? courseObj.course_name : '') ||
+    (typeof courseObj.label === 'string' ? courseObj.label : '');
+
+  return name ? `${course.code} — ${name}` : course.code;
+}
+
 export function RequestModal({
   open,
   onClose,
@@ -114,7 +125,7 @@ export function RequestModal({
       const resolvedCategoryId = resolveCategoryId();
       const action: RequestAction = 'add_resource';
       const cleanTerm = term.trim();
-      const courseLabel = chosenCourse ? `${chosenCourse.code} — ${chosenCourse.title}` : '';
+      const courseLabel = chosenCourse ? getCourseDisplayName(chosenCourse) : '';
       const generatedTitle = [examType, courseLabel, cleanTerm]
         .filter(Boolean)
         .join(' - ');
@@ -197,7 +208,7 @@ export function RequestModal({
                 <option value="">اختاري المادة...</option>
                 {levelCourses.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.code} — {c.title}
+                    {getCourseDisplayName(c)}
                   </option>
                 ))}
               </select>
