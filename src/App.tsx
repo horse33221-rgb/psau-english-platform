@@ -8,7 +8,7 @@ import { applyAppearance } from '@/lib/theme';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import type {
   AccessConfig, Appearance, Branding, Category, Course, FieldsConfig,
-  Level, RequestStatus, Resource, SettingsValue, StudentRequest,
+  Level, Resource, SettingsValue, StudentRequest,
 } from '@/lib/types';
 import { AuthModal } from '@/components/AuthModal';
 import { PinModal } from '@/components/PinModal';
@@ -16,6 +16,9 @@ import { RequestModal } from '@/components/RequestModal';
 import { StudioModal, type StudioTab } from '@/components/StudioModal';
 import { PreviewModal } from '@/components/PreviewModal';
 import { ResourceFormModal } from '@/components/ResourceFormModal';
+
+const safeStr = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
+const safeLower = (v: unknown) => safeStr(v).toLowerCase();
 
 function Platform() {
   const { session, isAdmin, signOut } = useAuth();
@@ -59,16 +62,16 @@ function Platform() {
   const load = useCallback(async () => {
     try {
       const d = await fetchAllData();
-      setLevels(d.levels);
-      setCategories(d.categories);
-      setCourses(d.courses);
-      setResources(d.resources);
-      setRequests(d.requests);
-      setBranding(d.branding);
-      setAppearance(d.appearance);
-      setAccess(d.access);
-      setFields(d.fields);
-      setAdminPin(d.adminPin);
+      setLevels(Array.isArray(d?.levels) ? d.levels : []);
+      setCategories(Array.isArray(d?.categories) ? d.categories : []);
+      setCourses(Array.isArray(d?.courses) ? d.courses : []);
+      setResources(Array.isArray(d?.resources) ? d.resources : []);
+      setRequests(Array.isArray(d?.requests) ? d.requests : []);
+      setBranding(d?.branding ?? null);
+      setAppearance(d?.appearance ?? null);
+      setAccess(d?.access ?? null);
+      setFields(d?.fields ?? null);
+      setAdminPin(safeStr(d?.adminPin) || '1234');
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'تعذر تحميل البيانات');
@@ -82,30 +85,51 @@ function Platform() {
   useEffect(() => { document.body.classList.toggle('dark-mode', darkMode); }, [darkMode]);
 
   const supervisor = isAdmin || pinUnlocked;
-  const pendingCount = requests.filter((r) => r.status === 'pending').length;
-  const currentLevel = levels.find((l) => l.id === currentLevelId) ?? null;
-  const currentCourse = courses.find((c) => c.id === currentCourseId) ?? null;
-  const visibleCategories = useMemo(() => categories.filter((c) => !c.hidden), [categories]);
+  const pendingCount = requests.filter((r) => r?.status === 'pending').length;
+  const currentLevel = levels.find((l) => l?.id === currentLevelId) ?? null;
+  const currentCourse = courses.find((c) => c?.id === currentCourseId) ?? null;
+  const visibleCategories = useMemo(
+    () => categories.filter((c) => Boolean(c) && !c.hidden),
+    [categories],
+  );
 
   const levelCourses = useMemo(
-    () => (currentLevelId ? courses.filter((c) => c.level_id === currentLevelId) : []),
+    () => (currentLevelId ? courses.filter((c) => Boolean(c) && c.level_id === currentLevelId) : []),
     [courses, currentLevelId],
   );
 
   const courseResources = useMemo(() => {
     if (!currentCourseId) return [];
-    const list = resources.filter((r) => r.course_id === currentCourseId);
-    const sorted = [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+    const list = resources.filter((r) => Boolean(r) && r.course_id === currentCourseId);
+    const sorted = [...list].sort((a, b) => Number(Boolean(b?.pinned)) - Number(Boolean(a?.pinned)));
     if (activeTab === 'all') return sorted;
     return sorted.filter((r) => r.category_id === activeTab);
   }, [resources, currentCourseId, activeTab]);
 
   const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = safeLower(searchQuery).trim();
     if (!q) return null;
     return {
-      matchedCourses: courses.filter((c) => c.code.toLowerCase().includes(q) || c.title.toLowerCase().includes(q)),
-      matchedResources: resources.filter((r) => r.title.toLowerCase().includes(q) || r.content.toLowerCase().includes(q)),
+      matchedCourses: courses.filter((c) => {
+        if (!c) return false;
+        const anyCourse = c as unknown as Record<string, unknown>;
+        const titleOrName = safeStr(anyCourse.title) || safeStr(anyCourse.name);
+        return (
+          safeLower(anyCourse.code).includes(q) ||
+          safeLower(titleOrName).includes(q) ||
+          safeLower(anyCourse.notes).includes(q)
+        );
+      }),
+      matchedResources: resources.filter((r) => {
+        if (!r) return false;
+        const anyRes = r as unknown as Record<string, unknown>;
+        return (
+          safeLower(anyRes.title).includes(q) ||
+          safeLower(anyRes.content).includes(q) ||
+          safeLower(anyRes.file_name).includes(q) ||
+          safeLower(anyRes.contributor).includes(q)
+        );
+      }),
     };
   }, [searchQuery, courses, resources]);
 
@@ -140,8 +164,8 @@ function Platform() {
     );
   }
 
-  const requiresAuth = access.authEnabled && !session && !supervisor;
-  const canOpenFiles = access.openDownloads || supervisor || (access.authEnabled ? !!session : true);
+  const requiresAuth = Boolean(access.authEnabled) && !session && !supervisor;
+  const canOpenFiles = Boolean(access.openDownloads) || supervisor || (access.authEnabled ? Boolean(session) : true);
 
   const guardFile = (r: Resource) => {
     if (!canOpenFiles) {
@@ -158,12 +182,12 @@ function Platform() {
 
   const handleApproveRequest = async (r: StudentRequest, targetCourseId: string, targetCategory: string) => {
     try {
-      let newPath = r.file_path;
-      if (r.file_path) {
-        // النسخ المباشر بين وعاءين غير مدعوم: ننزّل الملف من pending-uploads ونعيد رفعه في course-files
-        const { data: blob, error: dlErr } = await supabase.storage.from('pending-uploads').download(r.file_path);
+      let newPath = safeStr(r.file_path);
+      if (newPath) {
+        const { data: blob, error: dlErr } = await supabase.storage.from('pending-uploads').download(newPath);
         if (dlErr) throw dlErr;
-        const ext = r.file_name.includes('.') ? r.file_name.split('.').pop() : 'bin';
+        const fname = safeStr(r.file_name);
+        const ext = fname.includes('.') ? fname.split('.').pop() : 'bin';
         newPath = `approved/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
         const { error: upErr } = await supabase.storage
           .from('course-files')
@@ -174,17 +198,17 @@ function Platform() {
         .from('resources')
         .insert({
           course_id: targetCourseId,
-          title: r.title,
+          title: safeStr(r.title),
           category_id: targetCategory,
-          term: r.term,
-          source_type: r.source_type,
-          url: r.url,
-          content: r.content,
-          contributor: r.sender,
+          term: safeStr(r.term),
+          source_type: safeStr(r.source_type),
+          url: safeStr(r.url),
+          content: safeStr(r.content),
+          contributor: safeStr(r.sender),
           file_path: r.file_path ? newPath : '',
-          file_name: r.file_name,
+          file_name: safeStr(r.file_name),
           file_size: r.file_size,
-          file_type: r.file_type,
+          file_type: safeStr(r.file_type),
         })
         .select()
         .single();
@@ -237,7 +261,7 @@ function Platform() {
   const handleUpdateCategory = async (id: string, label: string, hidden: boolean) => {
     setCategories((p) => p.map((c) => (c.id === id ? { ...c, label, hidden } : c)));
     const { error } = await supabase.from('categories').update({ label, hidden }).eq('id', id);
-    if (error) showToast(error.message, '⚠️');
+    if (error) return showToast(error.message, '⚠️');
   };
 
   const handleDeleteCategory = async (id: string) => {
@@ -285,9 +309,14 @@ function Platform() {
     showToast('تم إرسال طلبكِ للمشرفة للمراجعة');
   };
 
+  const getCourseTitle = (c: Course) => {
+    const anyC = c as unknown as Record<string, unknown>;
+    return safeStr(anyC.title) || safeStr(anyC.name) || safeStr(anyC.code);
+  };
+
   return (
     <div className="flex min-h-screen flex-col" style={{ background: 'var(--bg)', color: 'var(--text)' }}>
-      {branding.bannerEnabled && branding.bannerText.trim() && (
+      {branding.bannerEnabled && safeStr(branding.bannerText).trim() && (
         <div className="px-4 py-2 text-center text-[0.84rem] font-extrabold" style={{ backgroundColor: branding.bannerBg, color: branding.bannerColor }}>
           📢 {branding.bannerText}
         </div>
@@ -383,7 +412,7 @@ function Platform() {
       )}
 
       <main className="mx-auto w-full max-w-[1240px] flex-1 px-4 py-7 sm:px-6">
-        {branding.peakEnabled && branding.peakText.trim() && !searchResults && (
+        {branding.peakEnabled && safeStr(branding.peakText).trim() && !searchResults && (
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3 px-4" style={{ background: 'linear-gradient(90deg, rgba(15,76,76,0.10), rgba(197,155,39,0.16))', borderColor: 'rgba(197,155,39,0.35)' }}>
             <div className="flex items-center gap-2.5 text-[0.86rem] font-extrabold">⏰ {branding.peakText}</div>
             <button type="button" onClick={() => setRequestModalOpen(true)} className="btn btn-accent btn-sm">
@@ -415,15 +444,17 @@ function Platform() {
             <div className="grid gap-3 sm:grid-cols-2">
               {searchResults.matchedCourses.map((c) => (
                 <button key={c.id} type="button" onClick={() => { setSearchQuery(''); openLevel(c.level_id); }} className="rounded-2xl border p-3.5 text-right hover:border-[var(--primary)]" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-                  <span className="slot-chip mb-1.5" style={{ backgroundColor: 'var(--primary)', color: '#fff' }}>{c.code}</span>
-                  <div className="text-[0.95rem] font-extrabold">{c.title}</div>
-                  <div className="text-[0.78rem]" style={{ color: 'var(--muted)' }}>{levels.find((l) => l.id === c.level_id)?.name}</div>
+                  <span className="slot-chip mb-1.5" style={{ backgroundColor: 'var(--primary)', color: '#fff' }}>{safeStr(c.code)}</span>
+                  <div className="text-[0.95rem] font-extrabold">{getCourseTitle(c)}</div>
+                  <div className="text-[0.78rem]" style={{ color: 'var(--muted)' }}>{levels.find((l) => l?.id === c.level_id)?.name ?? ''}</div>
                 </button>
               ))}
               {searchResults.matchedResources.map((r) => (
                 <button key={r.id} type="button" onClick={() => guardFile(r)} className="rounded-2xl border p-3.5 text-right hover:border-[var(--primary)]" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
-                  <div className="text-[0.95rem] font-extrabold">{r.title}</div>
-                  <div className="text-[0.78rem]" style={{ color: 'var(--muted)' }}>{categories.find((c) => c.id === r.category_id)?.label} • {courses.find((c) => c.id === r.course_id)?.title}</div>
+                  <div className="text-[0.95rem] font-extrabold">{safeStr(r.title) || 'تجميعة'}</div>
+                  <div className="text-[0.78rem]" style={{ color: 'var(--muted)' }}>
+                    {categories.find((c) => c?.id === r.category_id)?.label ?? ''} • {courses.find((c) => c?.id === r.course_id) ? getCourseTitle(courses.find((c) => c?.id === r.course_id)!) : ''}
+                  </div>
                 </button>
               ))}
             </div>
@@ -447,8 +478,8 @@ function Platform() {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {levels.map((l) => {
-                const lvlCourses = courses.filter((c) => c.level_id === l.id);
-                const lvlRes = resources.filter((r) => lvlCourses.some((c) => c.id === r.course_id));
+                const lvlCourses = courses.filter((c) => c?.level_id === l.id);
+                const lvlRes = resources.filter((r) => lvlCourses.some((c) => c.id === r?.course_id));
                 const elective = l.type === 'elective';
                 return (
                   <button key={l.id} type="button" onClick={() => openLevel(l.id)} className="group relative overflow-hidden rounded-[18px] border p-5 text-right shadow-sm transition-transform hover:-translate-y-[3px]" style={{ background: 'var(--card)', borderColor: elective ? 'var(--accent)' : 'var(--border)' }}>
@@ -459,7 +490,7 @@ function Platform() {
                       </span>
                       <span className="rounded-full px-2.5 py-1 text-[0.75rem] font-extrabold" style={{ background: 'var(--surface-3)', color: 'var(--muted)' }}>{lvlCourses.length} مادة</span>
                     </div>
-                    <div className="mt-3 text-[1.16rem] font-black">{l.name}</div>
+                    <div className="mt-3 text-[1.16rem] font-black">{safeStr(l.name)}</div>
                     <div className="mt-0.5 text-[0.84rem]" style={{ color: 'var(--muted)' }}>
                       {elective ? 'مقررات اختيارية حسب ميولكِ' : 'صفحة مستقلة بمقررات وتجميعات المستوى'}
                     </div>
@@ -483,7 +514,7 @@ function Platform() {
               levels={levels}
               onSelectLevel={(id) => { setCurrentLevelId(id); setCurrentCourseId(null); }}
               onSubmit={() => setRequestModalOpen(true)}
-              submissionsEnabled={access.submissionsEnabled}
+              submissionsEnabled={Boolean(access.submissionsEnabled)}
               supervisor={supervisor}
               onAddCourse={() => {
                 const code = window.prompt('رمز المادة (مثال: 210 انجل):');
@@ -499,18 +530,18 @@ function Platform() {
             />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {levelCourses.map((c) => {
-                const cRes = resources.filter((r) => r.course_id === c.id);
+                const cRes = resources.filter((r) => r?.course_id === c.id);
                 return (
                   <button key={c.id} type="button" onClick={() => { setCurrentCourseId(c.id); setActiveTab('all'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="group relative overflow-hidden rounded-[18px] border p-5 text-right shadow-sm transition-transform hover:-translate-y-[3px]" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
                     <span className="absolute inset-x-0 top-0 h-[5px]" style={{ backgroundColor: 'var(--primary)' }} />
                     <div className="flex items-center justify-between gap-2.5">
-                      <span className="rounded-[10px] px-3 py-1 text-[0.8rem] font-black" style={{ backgroundColor: 'var(--primary)', color: '#fff' }}>{c.code}</span>
+                      <span className="rounded-[10px] px-3 py-1 text-[0.8rem] font-black" style={{ backgroundColor: 'var(--primary)', color: '#fff' }}>{safeStr(c.code)}</span>
                       <span className="rounded-full px-2.5 py-1 text-[0.75rem] font-extrabold" style={{ background: 'var(--surface-3)', color: 'var(--muted)' }}>{cRes.length} ملف</span>
                     </div>
-                    <div className="mt-3 text-[1.1rem] font-black">{c.title}</div>
-                    {c.notes && <div className="mt-0.5 text-[0.82rem]" style={{ color: 'var(--muted)' }}>{c.notes}</div>}
+                    <div className="mt-3 text-[1.1rem] font-black">{getCourseTitle(c)}</div>
+                    {safeStr(c.notes) && <div className="mt-0.5 text-[0.82rem]" style={{ color: 'var(--muted)' }}>{safeStr(c.notes)}</div>}
                     <div className="mt-4 flex items-center justify-between border-t pt-3 text-[0.82rem] font-extrabold" style={{ borderColor: 'var(--border)' }}>
-                      <span style={{ color: 'var(--primary)' }}>{categories.filter((cat) => cRes.some((r) => r.category_id === cat.id)).map((cat) => cat.label).slice(0, 3).join(' • ') || 'لا تجميعات بعد'}</span>
+                      <span style={{ color: 'var(--primary)' }}>{categories.filter((cat) => cat && cRes.some((r) => r.category_id === cat.id)).map((cat) => cat.label).slice(0, 3).join(' • ') || 'لا تجميعات بعد'}</span>
                       <span className="transition-transform group-hover:-translate-x-1">عرض الملفات ←</span>
                     </div>
                   </button>
@@ -543,7 +574,7 @@ function Platform() {
             <div className="mb-5 rounded-[18px] border p-5" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b pb-3.5" style={{ borderColor: 'var(--border)' }}>
                 <button type="button" onClick={() => setCurrentCourseId(null)} className="btn btn-soft btn-sm">
-                  <ChevronLeft size={15} className="rotate-180" /><span>العودة لمواد {currentLevel?.name}</span>
+                  <ChevronLeft size={15} className="rotate-180" /><span>العودة لمواد {currentLevel?.name ?? ''}</span>
                 </button>
                 <div className="flex flex-wrap gap-2">
                   {access.submissionsEnabled && (
@@ -554,13 +585,13 @@ function Platform() {
                   )}
                 </div>
               </div>
-              <span className="rounded-[10px] px-3 py-1 text-[0.8rem] font-black" style={{ backgroundColor: 'var(--primary)', color: '#fff' }}>{currentCourse.code}</span>
-              <h2 className="mt-2 text-[1.5rem] font-black">{currentCourse.title}</h2>
+              <span className="rounded-[10px] px-3 py-1 text-[0.8rem] font-black" style={{ backgroundColor: 'var(--primary)', color: '#fff' }}>{safeStr(currentCourse.code)}</span>
+              <h2 className="mt-2 text-[1.5rem] font-black">{getCourseTitle(currentCourse)}</h2>
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                <button type="button" className={`pill-btn ${activeTab === 'all' ? 'active' : ''}`} onClick={() => setActiveTab('all')}>الكل ({resources.filter((r) => r.course_id === currentCourse.id).length})</button>
+                <button type="button" className={`pill-btn ${activeTab === 'all' ? 'active' : ''}`} onClick={() => setActiveTab('all')}>الكل ({resources.filter((r) => r?.course_id === currentCourse.id).length})</button>
                 {visibleCategories.map((c) => {
-                  const n = resources.filter((r) => r.course_id === currentCourse.id && r.category_id === c.id).length;
+                  const n = resources.filter((r) => r?.course_id === currentCourse.id && r?.category_id === c.id).length;
                   return (
                     <button key={c.id} type="button" className={`pill-btn ${activeTab === c.id ? 'active' : ''}`} onClick={() => setActiveTab(c.id)}>
                       {c.label} ({n})
@@ -579,7 +610,7 @@ function Platform() {
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
                 {courseResources.map((r) => {
-                  const cat = categories.find((c) => c.id === r.category_id);
+                  const cat = categories.find((c) => c?.id === r.category_id);
                   return (
                     <div key={r.id} className="flex flex-col justify-between gap-3 rounded-[18px] border p-5 shadow-sm" style={{ background: 'var(--card)', borderColor: r.pinned ? 'var(--accent)' : 'var(--border)' }}>
                       <div>
@@ -587,15 +618,15 @@ function Platform() {
                           {cat && <span className="slot-chip">{cat.label}</span>}
                           {r.pinned && <span className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[0.72rem] font-black" style={{ backgroundColor: 'var(--accent)', color: '#0f172a' }}><Pin size={11} /> مثبّتة</span>}
                         </div>
-                        <h3 className="mt-1.5 text-[1.05rem] font-black">{r.title}</h3>
-                        {fields.term.visible && r.term && <div className="mt-1 text-[0.8rem]" style={{ color: 'var(--muted)' }}>{fields.term.label}: {r.term}</div>}
-                        {fields.contributor.visible && r.contributor && <div className="mt-0.5 text-[0.8rem]" style={{ color: 'var(--muted)' }}>{fields.contributor.label}: {r.contributor}</div>}
-                        {fields.content.visible && r.content && <p className="mt-2 line-clamp-3 text-[0.84rem]" style={{ color: 'var(--muted)' }}>{r.content}</p>}
+                        <h3 className="mt-1.5 text-[1.05rem] font-black">{safeStr(r.title)}</h3>
+                        {fields.term?.visible && r.term && <div className="mt-1 text-[0.8rem]" style={{ color: 'var(--muted)' }}>{fields.term.label}: {r.term}</div>}
+                        {fields.contributor?.visible && r.contributor && <div className="mt-0.5 text-[0.8rem]" style={{ color: 'var(--muted)' }}>{fields.contributor.label}: {r.contributor}</div>}
+                        {fields.content?.visible && r.content && <p className="mt-2 line-clamp-3 text-[0.84rem]" style={{ color: 'var(--muted)' }}>{r.content}</p>}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {r.file_path && (
                           <a href={publicFileUrl('course-files', r.file_path)} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-sm flex-1">
-                            {r.file_name?.match(/\.(pdf|doc|docx)$/i) ? <FileText size={14} /> : <Download size={14} />}
+                            {safeStr(r.file_name).match(/\.(pdf|doc|docx)$/i) ? <FileText size={14} /> : <Download size={14} />}
                             <span>فتح الملف</span>
                           </a>
                         )}
@@ -645,7 +676,7 @@ function Platform() {
         courses={courses}
         defaultLevelId={currentLevelId}
         defaultCourseId={currentCourseId}
-        submissionsEnabled={access.submissionsEnabled}
+        submissionsEnabled={Boolean(access.submissionsEnabled)}
       />
       <StudioModal
         open={studioOpen}
@@ -736,8 +767,8 @@ function LevelBanner({
           )}
         </div>
       </div>
-      <span className="rounded-[10px] px-3 py-1 text-[0.8rem] font-black" style={{ backgroundColor: 'var(--primary)', color: '#fff' }}>{level.name}</span>
-      <h2 className="mt-2 text-[1.5rem] font-black">مقررات {level.name}</h2>
+      <span className="rounded-[10px] px-3 py-1 text-[0.8rem] font-black" style={{ backgroundColor: 'var(--primary)', color: '#fff' }}>{safeStr(level.name)}</span>
+      <h2 className="mt-2 text-[1.5rem] font-black">مقررات {safeStr(level.name)}</h2>
       {level.type === 'elective' && (
         <div className="mt-4 rounded-2xl border p-4 text-[0.85rem]" style={{ background: 'var(--accent-soft)', borderColor: 'rgba(197,155,39,0.35)', color: 'var(--accent-text)' }}>
           <div className="text-[0.9rem] font-black">💡 نصائح مختصرة لاختيار المقررات الاختيارية:</div>
@@ -750,7 +781,7 @@ function LevelBanner({
       )}
       <div className="mt-4 flex flex-wrap items-center gap-1.5 overflow-x-auto border-t pt-3" style={{ borderColor: 'var(--border)' }}>
         {levels.map((l) => (
-          <button key={l.id} type="button" onClick={() => onSelectLevel(l.id)} className={`pill-btn ${l.id === level.id ? 'active' : ''}`}>{l.name}</button>
+          <button key={l.id} type="button" onClick={() => onSelectLevel(l.id)} className={`pill-btn ${l.id === level.id ? 'active' : ''}`}>{safeStr(l.name)}</button>
         ))}
       </div>
     </div>
