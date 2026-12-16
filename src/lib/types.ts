@@ -80,6 +80,7 @@ export interface PaymentProof {
   email: string;
   reference: string;
   notes: string;
+  paid_for_file?: string;
   status: 'pending' | 'approved' | 'rejected';
   created_at: string;
 }
@@ -112,6 +113,8 @@ export interface AccessConfig {
   feeAmount: string;
   feePayUrl: string;
   feeInstructions: string;
+  bankAccount: string;
+  bankHolder: string;
   authEnabled: boolean;
   openDownloads: boolean;
   submissionsEnabled: boolean;
@@ -165,7 +168,9 @@ export const DEFAULT_ACCESS: AccessConfig = {
   feesEnabled: false,
   feeAmount: '25 ريال',
   feePayUrl: '',
-  feeInstructions: '',
+  feeInstructions: 'حوّلي المبلغ ثم أرسلي اسم المحوّلة ورقم المرجع أو آخر 4 أرقام من الحساب.',
+  bankAccount: '',
+  bankHolder: '',
   authEnabled: false,
   openDownloads: true,
   submissionsEnabled: true,
