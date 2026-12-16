@@ -31,6 +31,7 @@ function getCourseDisplayName(course: Course): string {
 
 async function insertRequestDirect(payload: Record<string, string | number>) {
   const reqType = String(payload.action || 'add_resource');
+  const summaryText = String(payload.details || payload.title || reqType);
 
   const candidateRow: Record<string, unknown> = {
     request_type: reqType,
@@ -43,6 +44,8 @@ async function insertRequestDirect(payload: Record<string, string | number>) {
     category_id: payload.category_id || null,
     category_name: payload.category_name || '',
     title: payload.title,
+    details: summaryText,
+    content: summaryText,
     term: payload.term,
     year: payload.term,
     source_type: payload.source_type,
@@ -59,14 +62,24 @@ async function insertRequestDirect(payload: Record<string, string | number>) {
     }
   });
 
-  // إذا كان عمود معين غير موجود في الكاش، نحذفه ونعيد المحاولة تلقائياً
-  for (let attempt = 0; attempt < 15; attempt++) {
+  // الحفاظ على النصوص الأساسية غير فارغة إذا كانت مطلوبة
+  if (!candidateRow.title) candidateRow.title = summaryText;
+  if (!candidateRow.details) candidateRow.details = summaryText;
+  if (!candidateRow.request_type) candidateRow.request_type = 'add_resource';
+
+  for (let attempt = 0; attempt < 20; attempt++) {
     const { error } = await supabase.from('requests').insert(candidateRow);
     if (!error) return;
 
-    const match = error.message.match(/Could not find the '([^']+)' column/);
-    if (match && match[1] && match[1] in candidateRow) {
-      delete candidateRow[match[1]];
+    const missingColMatch = error.message.match(/Could not find the '([^']+)' column/);
+    if (missingColMatch && missingColMatch[1] && missingColMatch[1] in candidateRow) {
+      delete candidateRow[missingColMatch[1]];
+      continue;
+    }
+
+    const notNullMatch = error.message.match(/null value in column "([^"]+)"/);
+    if (notNullMatch && notNullMatch[1] && notNullMatch[1] in candidateRow) {
+      candidateRow[notNullMatch[1]] = summaryText;
       continue;
     }
 
@@ -191,10 +204,11 @@ export function RequestModal({
         category_id: category.id,
         category_name: category.name,
         title: generatedTitle || examType,
+        details: generatedTitle || examType,
         term: cleanTerm,
         source_type: file ? 'ملف مرفوع' : examType,
         url: '',
-        content: '',
+        content: generatedTitle || examType,
         sender: '',
         new_course_code: '',
         new_course_title: '',
