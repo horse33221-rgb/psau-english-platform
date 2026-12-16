@@ -31,13 +31,17 @@ function getCourseDisplayName(course: Course): string {
 
 async function insertRequestDirect(payload: Record<string, string | number>) {
   const reqType = String(payload.action || 'add_resource');
+  const levelName = String(payload.level_name || 'المستوى الأول');
 
   const fullRow: Record<string, unknown> = {
     action: reqType,
     request_type: reqType,
     level_id: payload.level_id || null,
+    level_name: levelName,
     course_id: payload.course_id || null,
+    course_name: payload.course_name || null,
     category_id: payload.category_id || null,
+    category_name: payload.category_name || null,
     title: payload.title,
     term: payload.term,
     year: payload.term,
@@ -60,6 +64,7 @@ async function insertRequestDirect(payload: Record<string, string | number>) {
 
   const minimalRow: Record<string, unknown> = {
     request_type: reqType,
+    level_name: levelName,
     title: payload.title,
     term: payload.term,
     file_path: payload.file_path || null,
@@ -139,10 +144,13 @@ export function RequestModal({
     );
   }
 
-  const resolveCategoryId = (): string => {
+  const resolveCategory = () => {
     const matched = visibleCategories.find((c) => c.label?.includes(examType));
-    if (matched) return matched.id;
-    return visibleCategories[0]?.id ?? '';
+    const chosen = matched ?? visibleCategories[0];
+    return {
+      id: chosen?.id ?? '',
+      name: chosen?.label ?? examType,
+    };
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -168,8 +176,10 @@ export function RequestModal({
       const chosenCourse =
         courses.find((c) => c.id === courseId) ?? levelCourses[0] ?? courses[0];
       const resolvedLevelId = levelId || chosenCourse?.level_id || levels[0]?.id || '';
+      const chosenLevel = levels.find((l) => l.id === resolvedLevelId) ?? levels[0];
+      const resolvedLevelName = chosenLevel?.name || 'المستوى الأول';
       const resolvedCourseId = courseId || chosenCourse?.id || '';
-      const resolvedCategoryId = resolveCategoryId();
+      const category = resolveCategory();
       const action: RequestAction = 'add_resource';
       const cleanTerm = term.trim();
       const courseLabel = chosenCourse ? getCourseDisplayName(chosenCourse) : '';
@@ -180,9 +190,12 @@ export function RequestModal({
       const payload: Record<string, string | number> = {
         action,
         level_id: resolvedLevelId,
+        level_name: resolvedLevelName,
         course_id: resolvedCourseId,
+        course_name: courseLabel,
         target_resource_id: '',
-        category_id: resolvedCategoryId,
+        category_id: category.id,
+        category_name: category.name,
         title: generatedTitle || examType,
         term: cleanTerm,
         source_type: file ? 'ملف مرفوع' : examType,
