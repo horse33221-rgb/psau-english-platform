@@ -75,12 +75,17 @@ export function StudioModal(props: StudioModalProps) {
   const [newLevelType, setNewLevelType] = useState<'mandatory' | 'elective'>('mandatory');
   const [newCatLabel, setNewCatLabel] = useState('');
   const [editingResource, setEditingResource] = useState<Resource | null>(null);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => setBrandingForm(branding), [branding]);
   useEffect(() => setAppearanceForm(appearance), [appearance]);
   useEffect(() => setAccessForm(access), [access]);
   useEffect(() => setFieldsForm(fields), [fields]);
   useEffect(() => setPinForm(adminPin ?? '1234'), [adminPin]);
+  useEffect(() => {
+    setActionError(null);
+  }, [open, tab, reqFilter]);
 
   if (!open) return null;
 
@@ -108,6 +113,9 @@ export function StudioModal(props: StudioModalProps) {
                 </button>
               ))}
             </div>
+
+            {actionError && <div className="error-text">{actionError}</div>}
+
             {filtered.length === 0 && <div className="empty-state py-8">لا توجد طلبات في هذه الحالة.</div>}
             {filtered.map((r) => (
               <div key={r.id} className="request-card">
@@ -151,13 +159,38 @@ export function StudioModal(props: StudioModalProps) {
                     {r.source_type !== 'payment' && (
                       <button
                         type="button"
+                        disabled={approvingId === r.id}
                         className="btn btn-primary btn-sm"
-                        onClick={() => {
-                          const target = r.course_id || courses.find((c) => c.level_id === r.level_id)?.id || '';
-                          if (target) onApproveRequest(r, target, r.category_id || 'collections');
+                        onClick={async () => {
+                          setActionError(null);
+                          const target =
+                            r.course_id ||
+                            courses.find((c) => c.level_id === r.level_id)?.id ||
+                            courses[0]?.id ||
+                            '';
+                          if (!target) {
+                            setActionError('تعذر تحديد المقرر؛ تأكدي من وجود مادة في هذا المستوى.');
+                            return;
+                          }
+                          const validCat =
+                            categories.find((c) => c.id === r.category_id)?.id ||
+                            categories.find((c) => !c.hidden)?.id ||
+                            categories[0]?.id ||
+                            'collections';
+
+                          setApprovingId(r.id);
+                          try {
+                            await onApproveRequest(r, target, validCat);
+                          } catch (err) {
+                            setActionError(
+                              err instanceof Error ? err.message : 'تعذر اعتماد الطلب ونشره في المقرر.',
+                            );
+                          } finally {
+                            setApprovingId(null);
+                          }
                         }}
                       >
-                        اعتماد ونشر في المقرر
+                        {approvingId === r.id ? 'جارٍ الاعتماد...' : 'اعتماد ونشر في المقرر'}
                       </button>
                     )}
                     {r.source_type === 'payment' && (
