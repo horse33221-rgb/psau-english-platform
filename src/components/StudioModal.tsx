@@ -24,6 +24,8 @@ interface StudioModalProps {
   appearance: Appearance;
   access: AccessConfig;
   fields: FieldsConfig;
+  adminPin?: string;
+  onSavePin?: (pin: string) => void;
   onApproveRequest: (r: StudentRequest, targetCourseId: string, targetCategory: string) => Promise<void>;
   onRejectRequest: (id: string) => Promise<void>;
   onDeleteRequest: (id: string) => Promise<void>;
@@ -56,7 +58,8 @@ const TABS: { id: StudioTab; label: string }[] = [
 export function StudioModal(props: StudioModalProps) {
   const {
     open, onClose, tab, onTabChange, requests, levels, categories, courses, resources,
-    branding, appearance, access, fields, onApproveRequest, onRejectRequest, onDeleteRequest,
+    branding, appearance, access, fields, adminPin, onSavePin,
+    onApproveRequest, onRejectRequest, onDeleteRequest,
     onSaveBranding, onSaveAppearance, onSaveAccess, onSaveFields,
     onAddLevel, onDeleteLevel, onAddCategory, onUpdateCategory, onDeleteCategory,
     onDeleteCourse, onUpdateCourse, onEditResource, onTogglePinResource, onDeleteResource,
@@ -66,6 +69,7 @@ export function StudioModal(props: StudioModalProps) {
   const [appearanceForm, setAppearanceForm] = useState(appearance);
   const [accessForm, setAccessForm] = useState(access);
   const [fieldsForm, setFieldsForm] = useState(fields);
+  const [pinForm, setPinForm] = useState(adminPin ?? '1234');
   const [reqFilter, setReqFilter] = useState<RequestStatus>('pending');
   const [newLevelName, setNewLevelName] = useState('');
   const [newLevelType, setNewLevelType] = useState<'mandatory' | 'elective'>('mandatory');
@@ -76,6 +80,7 @@ export function StudioModal(props: StudioModalProps) {
   useEffect(() => setAppearanceForm(appearance), [appearance]);
   useEffect(() => setAccessForm(access), [access]);
   useEffect(() => setFieldsForm(fields), [fields]);
+  useEffect(() => setPinForm(adminPin ?? '1234'), [adminPin]);
 
   if (!open) return null;
 
@@ -239,6 +244,31 @@ export function StudioModal(props: StudioModalProps) {
               <input type="checkbox" checked={Boolean(accessForm.submissionsEnabled)} onChange={(e) => setAccessForm({ ...accessForm, submissionsEnabled: e.target.checked })} />
               <span>استقبال طلبات ومشاركات الطالبات</span>
             </label>
+
+            {onSavePin && (
+              <div className="mt-2 flex flex-wrap items-end gap-2 rounded-2xl border p-3" style={{ background: 'var(--surface-2)', borderColor: 'var(--border)' }}>
+                <div className="min-w-[160px] flex-1">
+                  <label className="field-label">رمز دخول المشرفة (PIN)</label>
+                  <input
+                    type="text"
+                    className="field-input"
+                    value={pinForm}
+                    onChange={(e) => setPinForm(e.target.value)}
+                    placeholder="مثال: 4829"
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  onClick={() => {
+                    const clean = pinForm.trim();
+                    if (clean) onSavePin(clean);
+                  }}
+                >
+                  تحديث الرمز
+                </button>
+              </div>
+            )}
 
             <div className="flex justify-end">
               <button type="button" className="btn btn-primary" onClick={() => onSaveAccess(accessForm)}>حفظ المفاتيح</button>
