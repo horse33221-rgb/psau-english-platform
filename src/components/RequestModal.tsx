@@ -36,11 +36,12 @@ async function insertRequestDirect(payload: Record<string, string | number>) {
     request_type: reqType,
     action: reqType,
     level_id: payload.level_id || null,
-    level_name: payload.level_name || null,
+    level_name: payload.level_name || 'المستوى الأول',
     course_id: payload.course_id || null,
-    course_name: payload.course_name || null,
+    course_code: String(payload.course_code ?? ''),
+    course_name: payload.course_name || '',
     category_id: payload.category_id || null,
-    category_name: payload.category_name || null,
+    category_name: payload.category_name || '',
     title: payload.title,
     term: payload.term,
     year: payload.term,
@@ -58,8 +59,8 @@ async function insertRequestDirect(payload: Record<string, string | number>) {
     }
   });
 
-  // تجربة الإدخال، وإذا اشتكى من عمود معين غير موجود في الكاش نحذفه ونعيد المحاولة تلقائياً
-  for (let attempt = 0; attempt < 10; attempt++) {
+  // إذا كان عمود معين غير موجود في الكاش، نحذفه ونعيد المحاولة تلقائياً
+  for (let attempt = 0; attempt < 15; attempt++) {
     const { error } = await supabase.from('requests').insert(candidateRow);
     if (!error) return;
 
@@ -184,6 +185,7 @@ export function RequestModal({
         level_id: resolvedLevelId,
         level_name: resolvedLevelName,
         course_id: resolvedCourseId,
+        course_code: chosenCourse?.code ?? '',
         course_name: courseLabel,
         target_resource_id: '',
         category_id: category.id,
