@@ -466,8 +466,6 @@ export function StudioModal(props: StudioModalProps) {
             </div>
           </div>
         )}
-
-        {tab === 'categories' && null}
       </ModalBody>
 
       {editingResource && (
