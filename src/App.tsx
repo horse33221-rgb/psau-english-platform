@@ -239,49 +239,51 @@ function Platform() {
 
   const handleApproveRequest = async (r: StudentRequest, targetCourseId: string, targetCategory: string) => {
     let finalFilePath = safeStr(r.file_path);
+    const resolvedCategory = safeStr(targetCategory).trim() || 'collections';
 
     if (finalFilePath) {
       try {
         const downloadPromise = supabase.storage.from('pending-uploads').download(finalFilePath);
         const timeoutPromise = new Promise<never>((_, reject) =>
-          window.setTimeout(() => reject(new Error('انتهت مهلة تحميل الملف من التخزين المؤقت')), 15000),
+          window.setTimeout(() => reject(new Error('timeout')), 8000),
         );
         const { data: blob, error: dlErr } = await Promise.race([downloadPromise, timeoutPromise]);
-        if (dlErr) throw new Error(dlErr.message);
-
-        if (blob) {
+        if (!dlErr && blob) {
           const fname = safeStr(r.file_name);
           const ext = fname.includes('.') ? fname.split('.').pop() : 'bin';
           const destPath = `approved/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
           const { error: upErr } = await supabase.storage
             .from('course-files')
             .upload(destPath, blob, { cacheControl: '3600', upsert: false });
-          if (upErr) throw new Error(upErr.message);
-          finalFilePath = destPath;
+          if (!upErr) {
+            finalFilePath = destPath;
+          }
         }
-      } catch (storageErr) {
-        const msg = storageErr instanceof Error ? storageErr.message : 'مشكلة في نقل الملف';
-        showToast(msg, '⚠️');
-        throw new Error(msg);
+      } catch {
+        // نحتفظ بالمسار الحالي ولا نوقف نشر التجميعة في المقرر
       }
     }
 
+    const resourcePayload: Record<string, unknown> = {
+      course_id: targetCourseId,
+      title: safeStr(r.title) || 'تجميعة',
+      category_id: resolvedCategory,
+      category: resolvedCategory,
+      term: safeStr(r.term),
+      source_type: safeStr(r.source_type) || 'collection',
+      url: safeStr(r.url),
+      content: safeStr(r.content),
+      contributor: safeStr(r.sender),
+      file_path: finalFilePath,
+      file_name: safeStr(r.file_name),
+      file_size: Number(r.file_size) || 0,
+      file_type: safeStr(r.file_type),
+      pinned: false,
+    };
+
     const { data: inserted, error } = await supabase
       .from('resources')
-      .insert({
-        course_id: targetCourseId,
-        title: safeStr(r.title),
-        category_id: targetCategory,
-        term: safeStr(r.term),
-        source_type: safeStr(r.source_type),
-        url: safeStr(r.url),
-        content: safeStr(r.content),
-        contributor: safeStr(r.sender),
-        file_path: finalFilePath,
-        file_name: safeStr(r.file_name),
-        file_size: r.file_size,
-        file_type: safeStr(r.file_type),
-      })
+      .insert(resourcePayload)
       .select()
       .single();
 
